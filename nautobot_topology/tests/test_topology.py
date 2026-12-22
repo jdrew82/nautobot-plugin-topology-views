@@ -1,15 +1,20 @@
 """Baseline tests for the graph shown on the topology page."""
 
 import json
+from pathlib import Path
 from unittest import expectedFailure
 
 from django.contrib.contenttypes.models import ContentType
+from django.db.models import F, Value
+from django.db.models.functions import Concat
+from django.test import override_settings
 from django.urls import reverse
-from nautobot.circuits.models import Circuit, CircuitTermination
-from nautobot.dcim.models import Cable, Device, FrontPort, PowerFeed, PowerPanel, PowerPort, RearPort
+from nautobot.circuits.models import Circuit, CircuitTermination, Provider
+from nautobot.dcim.models import Cable, Device, FrontPort, Interface, PowerFeed, PowerPanel, PowerPort, RearPort
 from nautobot.extras.models import Status
 from nautobot.users.models import ObjectPermission
 
+import nautobot_topology
 from nautobot_topology.models import Coordinate, CoordinateGroup, IndividualOptions
 from nautobot_topology.tests.base import TopologyTestCase
 
@@ -198,24 +203,108 @@ class TopologyPageTest(TopologyTestCase):
         graph = self.get_topology(location_id=self.nyc.pk, show_unconnected="on")
         self.assertEqual(len(graph["nodes"]), 8)
 
-    @expectedFailure  # The queryset is not restricted to the objects that the user may view.
-    def test_object_permissions(self):
-        """Devices outside the user's object permissions are not shown."""
-        ObjectPermission.objects.all().delete()
-        self.add_permissions("dcim.view_location")
-        permission = ObjectPermission.objects.create(
-            name="NYC only", actions=["view"], constraints={"location__name": "NYC-DC1"}
-        )
-        permission.object_types.add(ContentType.objects.get_for_model(Device))
-        permission.users.add(self.user)
-        names = self.node_names(self.get_topology(show_unconnected="on"))
-        self.assertEqual([name for name in names if name.startswith("lax")], [])
-
-    @expectedFailure  # The template prints the JSON with "|safe" inside a <script> element.
     def test_script_injection(self):
         """A device name cannot close the script element and inject markup."""
         payload = "</script><img src=x>"
         Device.objects.filter(name="nyc-dc1-leaf-1").update(name=payload)
-        response = self.client.get(reverse(self.home_url), {"show_unconnected": "on"})
-        self.assertIn(payload, json.dumps(json.loads(response.context["topology_data"])))
-        self.assertNotContains(response, payload)
+        for headers in ({}, {"HTTP_HX_REQUEST": "true"}):
+            with self.subTest(headers=headers):
+                response = self.client.get(reverse(self.home_url), {"show_unconnected": "on"}, **headers)
+                self.assertIn(payload, self.node_names(self.page_graph(response)))
+                self.assertNotContains(response, payload)
+
+    def test_tooltips_are_escaped(self):
+        """Tooltips, which the page inserts as HTML, escape names and other values."""
+        payload = "<img src=x onerror=alert(1)>"
+        Device.objects.filter(name="nyc-dc1-leaf-1").update(name=payload, serial=payload)
+        Interface.objects.filter(device__name=payload).update(name=Concat(Value(payload), F("name")))
+        circuit = Circuit.objects.get(cid="WAN-NYC-LAX-1")
+        Provider.objects.filter(pk=circuit.provider_id).update(name=payload)
+        connect(
+            CircuitTermination.objects.get(circuit=circuit, term_side="A"),
+            self.demo_interface("nyc-dc1-border-1", "TenGigE0/0/0/4"),
+        )
+        layers = [{"show_unconnected": "on", "show_circuit": "on"}, {"show_cables": "on"}]
+        for params in (*layers, {"show_logical_connections": "on"}):
+            with self.subTest(params=params):
+                graph = self.get_topology(**params)
+                titles = [item["title"] for item in graph["nodes"] + graph["edges"]]
+                self.assertTrue(any("&lt;img" in title for title in titles))
+                self.assertEqual([title for title in titles if "<img" in title], [])
+
+
+class ObjectPermissionTest(TopologyTestCase):
+    """Objects that the user may not view are left out of every layer."""
+
+    def setUp(self):
+        """Limit the user to devices in NYC."""
+        super().setUp()
+        self.limit(Device, location__name="NYC-DC1")
+
+    def limit(self, model, **constraints):
+        """Replace the user's view permission for a model with a constrained one."""
+        content_type = ContentType.objects.get_for_model(model)
+        ObjectPermission.objects.filter(object_types=content_type, users=self.user).delete()
+        permission = ObjectPermission.objects.create(
+            name=f"Limited {model.__name__}", actions=["view"], constraints=constraints
+        )
+        permission.object_types.add(content_type)
+        permission.users.add(self.user)
+
+    def assert_hidden(self, text, **params):
+        """Assert that neither the page nor the export mentions the text."""
+        self.assertNotIn(text, json.dumps(self.get_topology(**params)))
+        with override_settings(STATIC_ROOT=str(Path(nautobot_topology.__file__).parent / "static")):
+            response = self.client.get("/api/plugins/topology/xml-export/", params)
+        self.assertNotContains(response, text)
+
+    def test_devices(self):
+        """Only viewable devices are drawn."""
+        self.assertEqual(len(self.get_topology(show_unconnected="on")["nodes"]), 8)
+        self.assert_hidden("lax-dc1", show_unconnected="on")
+
+    def test_far_end_of_cable(self):
+        """Cables that lead to a hidden device are not drawn."""
+        graph = self.get_topology(show_cables="on")
+        self.assertEqual(self.edge_pairs(graph), sorted(expected_pairs("nyc-dc1")))
+        self.assert_hidden("lax-dc1", show_cables="on")
+
+    def test_neighbors_and_logical_connections(self):
+        """Neighbors do not bring hidden devices back in."""
+        params = {"show_neighbors": "on", "show_logical_connections": "on"}
+        graph = self.get_topology(**params)
+        self.assertEqual(self.edge_pairs(graph), sorted(expected_pairs("nyc-dc1")))
+        self.assert_hidden("lax-dc1", **params)
+
+    def test_cables_need_permission(self):
+        """Hidden cables are not drawn, even between viewable devices."""
+        self.limit(Cable, color="ff5722")
+        self.assertEqual(self.get_topology(show_cables="on")["edges"], [])
+
+    def test_interfaces_need_permission(self):
+        """Logical connections need both interfaces to be viewable."""
+        self.limit(Interface, device__name="nyc-dc1-spine-1")
+        self.assertEqual(self.get_topology(show_logical_connections="on")["edges"], [])
+
+    def test_circuits(self):
+        """Hidden circuits, and circuit cables to hidden devices, are not drawn."""
+        border = self.demo_interface("lax-dc1-border-1", "TenGigE0/0/0/4")
+        connect(CircuitTermination.objects.get(circuit__cid="WAN-NYC-LAX-1", term_side="A"), border)
+        self.limit(Circuit, cid="WAN-NYC-LAX-1")
+        params = {"show_circuit": "on", "show_unconnected": "on"}
+        self.assertIn("WAN-NYC-LAX-1", self.node_names(self.get_topology(**params)))
+        self.assert_hidden("WAN-NYC-LAX-2", **params)
+        self.assert_hidden("lax-dc1", **params)
+
+    def test_power(self):
+        """Hidden power panels and feeds are not drawn."""
+        active = Status.objects.get(name="Active")
+        for number in (1, 2):
+            panel = PowerPanel.objects.create(location=self.nyc, name=f"Panel {number}")
+            for letter in "ab":
+                PowerFeed.objects.create(power_panel=panel, name=f"Feed {number}{letter}", status=active)
+        self.limit(PowerPanel, name="Panel 1")
+        self.limit(PowerFeed, name__endswith="a")
+        graph = self.get_topology(show_power="on", show_unconnected="on")
+        names = [name for name in self.node_names(graph) if name.startswith(("Panel", "Feed"))]
+        self.assertEqual(names, ["Feed 1a", "Panel 1"])

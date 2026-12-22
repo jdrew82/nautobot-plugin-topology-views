@@ -36,9 +36,10 @@
     }
 </style>
 
+{{ topology_data|json_script:"topology-data" }}
 <script type="text/javascript">
     var is_htmx = true;
     var brokenImage = '{{ broken_image }}';
-    var topologyData = {{ topology_data | safe }};
+    var topologyData = JSON.parse(document.getElementById("topology-data").textContent);
 </script>
 <script src="{% static 'nautobot_topology/js/app.js' %}?ver={{ epoch }} " defer></script>

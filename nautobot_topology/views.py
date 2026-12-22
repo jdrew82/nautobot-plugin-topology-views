@@ -3,7 +3,6 @@
 # Module aggregates UI, coordinate CRUD, and topology graph building.
 # pylint: disable=too-many-lines
 
-import json
 import time
 from functools import reduce
 from itertools import chain
@@ -17,6 +16,7 @@ from django.db.models import Count, Q, QuerySet
 from django.db.models.functions import Lower
 from django.http import HttpRequest, HttpResponseRedirect, QueryDict
 from django.shortcuts import get_object_or_404, render
+from django.utils.html import format_html, format_html_join
 from django.views.generic import View
 from nautobot.apps.views import (
     BulkImportView,
@@ -117,9 +117,9 @@ def get_topology_dynamic_filter_form():
 
 
 def filtered_topology_devices_and_options(request, user):
-    """Apply DeviceFilterSet to all devices and load or create IndividualOptions for the user."""
+    """Filter the devices that the user may view and load or create IndividualOptions for the user."""
     params = getattr(request, "query_params", request.GET)
-    queryset = Device.objects.all().select_related("device_type", "role")
+    queryset = Device.objects.restrict(user, "view").select_related("device_type", "role")
     queryset = DeviceFilterSet(params, queryset).qs
     individual_options, _ = IndividualOptions.objects.get_or_create(user_id=user.id)
     return queryset, individual_options
@@ -147,40 +147,40 @@ def create_node(  # pylint: disable=too-many-branches,too-many-statements
 ):
     """Build a vis-network node dict for the given object (coordinates from DB or custom fields)."""
     node = {}
-    node_content = ""
+    node_content = []
     if isinstance(device, Circuit):
         dev_name = device.cid
         node["id"] = f"c{device.pk}"
         model_name = "CircuitCoordinate"
 
         if device.provider is not None:
-            node_content += f"<tr><th>Provider: </th><td>{device.provider.name}</td></tr>"
+            node_content.append(("Provider", device.provider.name))
         if device.circuit_type is not None:
-            node_content += f"<tr><th>Type: </th><td>{device.circuit_type.name}</td></tr>"
+            node_content.append(("Type", device.circuit_type.name))
     elif isinstance(device, PowerPanel):
         dev_name = device.name
         node["id"] = f"p{device.pk}"
         model_name = "PowerPanelCoordinate"
 
         if device.location is not None:
-            node_content += f"<tr><th>Location: </th><td>{device.location.name}</td></tr>"
+            node_content.append(("Location", device.location.name))
     elif isinstance(device, PowerFeed):
         dev_name = device.name
         node["id"] = f"f{device.pk}"
         model_name = "PowerFeedCoordinate"
 
         if device.power_panel is not None:
-            node_content += f"<tr><th>Power Panel: </th><td>{device.power_panel.name}</td></tr>"
+            node_content.append(("Power Panel", device.power_panel.name))
         if device.type is not None:
-            node_content += f"<tr><th>Type: </th><td>{device.type}</td></tr>"
+            node_content.append(("Type", device.type))
         if device.supply is not None:
-            node_content += f"<tr><th>Supply: </th><td>{device.supply}</td></tr>"
+            node_content.append(("Supply", device.supply))
         if device.phase is not None:
-            node_content += f"<tr><th>Phase: </th><td>{device.phase}</td></tr>"
+            node_content.append(("Phase", device.phase))
         if device.amperage is not None:
-            node_content += f"<tr><th>Amperage: </th><td>{device.amperage}</td></tr>"
+            node_content.append(("Amperage", device.amperage))
         if device.voltage is not None:
-            node_content += f"<tr><th>Voltage: </th><td>{device.voltage}</td></tr>"
+            node_content.append(("Voltage", device.voltage))
     else:
         model_name = "Coordinate"
         dev_name = device.name
@@ -188,22 +188,22 @@ def create_node(  # pylint: disable=too-many-branches,too-many-statements
             dev_name = device.device_type.get_full_name
 
         if device.device_type is not None:
-            node_content += f"<tr><th>Type: </th><td>{device.device_type.model}</td></tr>"
+            node_content.append(("Type", device.device_type.model))
         if device.role.name is not None:
-            node_content += f"<tr><th>Role: </th><td>{device.role.name}</td></tr>"
+            node_content.append(("Role", device.role.name))
         if device.serial != "":
-            node_content += f"<tr><th>Serial: </th><td>{device.serial}</td></tr>"
+            node_content.append(("Serial", device.serial))
         if device.primary_ip is not None:
-            node_content += f"<tr><th>IP Address: </th><td>{device.primary_ip.address}</td></tr>"
+            node_content.append(("IP Address", device.primary_ip.address))
         if device.location is not None:
-            node_content += f"<tr><th>Location: </th><td>{device.location.name}</td></tr>"
+            node_content.append(("Location", device.location.name))
         if device.rack is not None:
-            node_content += f"<tr><th>Rack: </th><td>{device.rack.name}</td></tr>"
+            node_content.append(("Rack", device.rack.name))
         if device.position is not None:
             if device.face is not None:
-                node_content += f"<tr><th>Position: </th><td>{device.position} ({device.face})</td></tr>"
+                node_content.append(("Position", f"{device.position} ({device.face})"))
             else:
-                node_content += f"<tr><th>Position: </th><td>{device.position}</td></tr>"
+                node_content.append(("Position", device.position))
 
         node["id"] = str(device.pk)
 
@@ -242,8 +242,9 @@ def create_node(  # pylint: disable=too-many-branches,too-many-statements
                 node["y"] = int(cords[1])
                 node["physics"] = False
 
-    dev_title = f"<table><tbody> {node_content}</tbody></table>"
-    node["title"] = dev_title
+    # The page inserts titles as HTML, so every value must be escaped.
+    rows = format_html_join("", "<tr><th>{}: </th><td>{}</td></tr>", node_content)
+    node["title"] = format_html("<table><tbody> {}</tbody></table>", rows)
     node["name"] = dev_name
     node["label"] = dev_name
     node["shape"] = "image"
@@ -289,7 +290,7 @@ def create_edge(  # pylint: disable=too-many-arguments,too-many-positional-argum
 
     if circuit is not None:
         edge["dashes"] = True
-        title = f"Circuit provider: {circuit['provider_name']}<br>Termination"
+        title = format_html("Circuit provider: {}<br>Termination", circuit["provider_name"])
 
     elif power is not None:
         edge["dashes"] = LinePattern.power
@@ -302,7 +303,10 @@ def create_edge(  # pylint: disable=too-many-arguments,too-many-positional-argum
         edge["color"] = "#f1c232"
         edge["href"] = interface.get_absolute_url() + "trace"
 
-    edge["title"] = f"{title} between<br>{cable_a_dev_name} [{cable_a_name}]<br>{cable_b_dev_name} [{cable_b_name}]"
+    # The page inserts titles as HTML, so every value must be escaped.
+    edge["title"] = format_html(
+        "{} between<br>{} [{}]<br>{} [{}]", title, cable_a_dev_name, cable_a_name, cable_b_dev_name, cable_b_name
+    )
 
     if cable is not None:
         edge["href"] = cable.get_absolute_url()
@@ -341,8 +345,12 @@ def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional
     show_neighbors: bool,
     show_power: bool,
     group_id,
+    user,
 ):
-    """Assemble nodes and edges for the topology canvas from devices and display flags."""
+    """Assemble nodes and edges for the topology canvas from devices and display flags.
+
+    Only objects that ``user`` may view are included. ``queryset`` must already be restricted.
+    """
     supported_termination_types = []
     for t in IndividualOptions.CHOICES:
         supported_termination_types.append(t[1])
@@ -365,6 +373,9 @@ def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional
 
     device_ids = [d.pk for d in queryset]
     location_ids = [d.location_id for d in queryset]
+    viewable_device_ids = set(Device.objects.restrict(user, "view").values_list("pk", flat=True))
+    viewable_interfaces = Interface.objects.restrict(user, "view")
+    viewable_cables = Cable.objects.restrict(user, "view")
 
     if show_neighbors:
         interfaces = Interface.objects.filter(Q(device_id__in=device_ids))
@@ -384,10 +395,19 @@ def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional
                 if connected is not None and not isinstance(connected, ProviderNetwork):
                     device_ids.append(connected.device.id)
 
+        device_ids = [pk for pk in device_ids if pk in viewable_device_ids]
+
     if show_circuit:
+        viewable_circuit_ids = set(Circuit.objects.restrict(user, "view").values_list("pk", flat=True))
         circuit_terminations = CircuitTermination.objects.filter(
-            Q(location_id__in=location_ids) | Q(provider_network__isnull=False)
+            Q(location_id__in=location_ids) | Q(provider_network__isnull=False),
+            circuit_id__in=viewable_circuit_ids,
         ).prefetch_related("provider_network", "circuit")
+        circuit_cable_ids = set(
+            viewable_cables.filter(
+                pk__in=[termination.cable.pk for termination in circuit_terminations if termination.cable is not None]
+            ).values_list("pk", flat=True)
+        )
         for circuit_termination in circuit_terminations:
             circuit_termination: CircuitTermination
             if show_unconnected and circuit_termination.circuit_id not in nodes_circuits:
@@ -397,8 +417,18 @@ def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional
             termination_b = {}
             circuit_model = {}
             if circuit_termination.cable is not None:
-                termination_a = create_circuit_termination(circuit_termination.cable.termination_a)
-                termination_b = create_circuit_termination(circuit_termination.cable.termination_b)
+                # Both ends must be viewable, because the edge names them.
+                if circuit_termination.cable.pk in circuit_cable_ids and all(
+                    termination.circuit_id in viewable_circuit_ids
+                    if isinstance(termination, CircuitTermination)
+                    else getattr(termination, "device_id", None) in viewable_device_ids
+                    for termination in (
+                        circuit_termination.cable.termination_a,
+                        circuit_termination.cable.termination_b,
+                    )
+                ):
+                    termination_a = create_circuit_termination(circuit_termination.cable.termination_a)
+                    termination_b = create_circuit_termination(circuit_termination.cable.termination_b)
             elif circuit_termination.provider_network is not None:
                 if circuit_termination.provider_network_id not in nodes_provider_networks:
                     nodes_provider_networks[circuit_termination.provider_network.pk] = (
@@ -439,8 +469,12 @@ def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional
             nodes.append(create_node(d, save_coords, group_id))
 
     if show_power:
-        power_panels_ids = PowerPanel.objects.filter(Q(location_id__in=location_ids)).values_list("pk", flat=True)
-        power_feeds: QuerySet[PowerFeed] = PowerFeed.objects.filter(Q(power_panel_id__in=power_panels_ids))
+        power_panels_ids = (
+            PowerPanel.objects.restrict(user, "view").filter(location_id__in=location_ids).values_list("pk", flat=True)
+        )
+        power_feeds: QuerySet[PowerFeed] = PowerFeed.objects.restrict(user, "view").filter(
+            power_panel_id__in=power_panels_ids
+        )
 
         for power_feed in power_feeds:
             if show_unconnected or (not show_unconnected and power_feed.cable_id is not None):
@@ -487,7 +521,8 @@ def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional
             nodes.append(create_node(d, save_coords, group_id))
 
     if show_logical_connections:
-        interfaces = Interface.objects.filter(Q(_path__is_active=True) & Q(device_id__in=device_ids))
+        interfaces = viewable_interfaces.filter(Q(_path__is_active=True) & Q(device_id__in=device_ids))
+        viewable_interface_ids = {interface.pk for interface in interfaces}
 
         for interface in interfaces:
             # Nautobot path API; _path is the supported way to resolve logical L2 paths
@@ -497,6 +532,9 @@ def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional
                 if isinstance(destination, device_components.Interface):
                     if destination.device.id not in device_ids:
                         # print('Destination interface not in device queryset, ignoring')
+                        continue
+
+                    if destination.id not in viewable_interface_ids:
                         continue
 
                     if destination.id in interface_ids:
@@ -538,7 +576,7 @@ def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional
     if show_cables:
         # In Nautobot 3, Cable has direct termination_a / termination_b GenericForeignKeys
         # and _termination_a_device / _termination_b_device cached ForeignKeys.
-        cables = Cable.objects.filter(
+        cables = viewable_cables.filter(
             Q(_termination_a_device_id__in=device_ids) | Q(_termination_b_device_id__in=device_ids)
         )
 
@@ -546,6 +584,10 @@ def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional
             term_a = cable.termination_a
             term_b = cable.termination_b
             if term_a is None or term_b is None:
+                continue
+
+            # Both ends must be viewable, because the edge names them
+            if any(getattr(term, "device_id", None) not in viewable_device_ids for term in (term_a, term_b)):
                 continue
 
             # Check if either termination type should be ignored
@@ -616,6 +658,7 @@ def topology_data_from_request(request, queryset, individual_options):
     return get_topology_data(
         queryset=queryset,
         individual_options=individual_options,
+        user=request.user,
         **topology_request_flags(request),
     )
 
@@ -690,7 +733,7 @@ class TopologyHomeView(PermissionRequiredMixin, View):
                 "nautobot_topology/htmx_topology.html",
                 {
                     "filter_form": DeviceFilterForm(request.GET, label_suffix=""),
-                    "topology_data": json.dumps(topo_data),
+                    "topology_data": topo_data,
                     "broken_image": find_image_url("role-unknown"),
                     "epoch": int(time.time()),
                     "basepath": settings.FORCE_SCRIPT_NAME or "",
@@ -704,7 +747,7 @@ class TopologyHomeView(PermissionRequiredMixin, View):
                 "filter_form": DeviceFilterForm(request.GET, label_suffix=""),
                 "dynamic_filter_form": get_topology_dynamic_filter_form(),
                 "filter_params": get_topology_filter_display_params(request, self.queryset),
-                "topology_data": json.dumps(topo_data),
+                "topology_data": topo_data,
                 "broken_image": find_image_url("role-unknown"),
                 "model": self.model,
                 "basepath": settings.FORCE_SCRIPT_NAME or "",

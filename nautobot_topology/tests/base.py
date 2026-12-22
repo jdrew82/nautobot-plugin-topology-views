@@ -35,15 +35,30 @@ class TopologyTestCase(TestCase):
         cls.lax = Location.objects.get(name="LAX-DC1")
 
     def setUp(self):
-        """Log in with the permissions the topology page requires."""
+        """Log in with permission to view everything that the topology page can show."""
         super().setUp()
-        self.add_permissions("dcim.view_location", "dcim.view_device")
+        self.add_permissions(
+            "circuits.view_circuit",
+            "dcim.view_cable",
+            "dcim.view_device",
+            "dcim.view_interface",
+            "dcim.view_location",
+            "dcim.view_powerfeed",
+            "dcim.view_powerpanel",
+        )
 
     def get_topology(self, **params):
         """Request the topology page and return its graph data."""
         response = self.client.get(reverse(self.home_url), params)
         self.assertHttpStatus(response, 200)
-        return json.loads(response.context["topology_data"])
+        return self.page_graph(response)
+
+    @staticmethod
+    def page_graph(response):
+        """Return the graph data embedded in a page, as the browser would read it."""
+        content = response.content.decode()
+        start = content.index(">", content.index('<script id="topology-data"')) + 1
+        return json.loads(content[start : content.index("</script>", start)])
 
     @staticmethod
     def demo_device(name):

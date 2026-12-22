@@ -1,0 +1,1 @@
+Fixed the topology page and draw.io export showing objects outside the user's object permissions. Users now need view permission for cables, interfaces, circuits, power panels and power feeds to see those layers.
