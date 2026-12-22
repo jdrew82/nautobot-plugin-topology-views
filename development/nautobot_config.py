@@ -130,12 +130,12 @@ if not _TESTING:
 #
 
 # Enable installed Apps. Add the name of each App to the list.
-PLUGINS = ["nautobot_topology_views"]
+PLUGINS = ["nautobot_topology"]
 
 # Apps configuration settings. These settings are used by various Apps that the user may have installed.
 # Each key in the dictionary is the name of an installed App and its value is a dictionary of settings.
 # PLUGINS_CONFIG = {
-#     'nautobot_topology_views': {
+#     'nautobot_topology': {
 #         'foo': 'bar',
 #         'buzz': 'bazz'
 #     }

@@ -1,10 +1,10 @@
 ---
 dev_addr: "127.0.0.1:8001"
 edit_uri: "edit/main/docs"
-site_dir: "nautobot_topology_views/static/nautobot_topology_views/docs"
-site_name: "Nautobot Topology Views Documentation"
-site_url: "https://docs.nautobot.com/projects/nautobot-topology-views/en/latest/"
-repo_url: "https://github.com/nautobot/nautobot-app-topology-views"
+site_dir: "nautobot_topology/static/nautobot_topology/docs"
+site_name: "Nautobot Topology Documentation"
+site_url: "https://docs.nautobot.com/projects/topology/en/latest/"
+repo_url: "https://github.com/jdrew82/nautobot-app-topology"
 copyright: "Copyright &copy; The Authors"
 theme:
   name: "material"

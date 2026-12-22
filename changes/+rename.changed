@@ -1,0 +1,1 @@
+Renamed the app from `nautobot-topology-views` to `nautobot-topology` (module `nautobot_topology`, base URL `/plugins/topology/`).
