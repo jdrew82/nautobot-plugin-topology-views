@@ -1,55 +1,41 @@
 """Turns a graph into the node and edge dictionaries that vis-network and the draw.io export read."""
 
 from django.contrib.contenttypes.models import ContentType
-from django.shortcuts import get_object_or_404
 from django.utils.html import format_html, format_html_join
 from nautobot.circuits.models import Circuit
 from nautobot.dcim.models import Device, PowerFeed, PowerPanel
 
-from nautobot_topology.models import (
-    CircuitCoordinate,
-    Coordinate,
-    CoordinateGroup,
-    PowerFeedCoordinate,
-    PowerPanelCoordinate,
-    RoleImage,
-)
-from nautobot_topology.utils import LinePattern, find_image_url, get_model_slug
+from nautobot_topology.graph.service import node_id
+from nautobot_topology.models import RoleImage
+from nautobot_topology.utils import CONF_IMAGE_DIR, LinePattern, find_image_in_dir, find_image_url, get_model_slug
 
-# Prefix of the node id, which the page sends back when it saves a position.
-ID_PREFIXES = {Circuit: "c", Device: "", PowerFeed: "f", PowerPanel: "p"}
-
-COORDINATE_MODELS = {
-    Circuit: CircuitCoordinate,
-    Device: Coordinate,
-    PowerFeed: PowerFeedCoordinate,
-    PowerPanel: PowerPanelCoordinate,
-}
-
-EDGE_TITLES = {"cable": "Cable", "logical": "Interface Connection", "power": "Power Connection"}
+EDGE_TITLES = {"cable": "Cable", "logical": "Interface Connection", "power": "Power Feed", "power cable": "Power Cable"}
 
 EDGE_STYLES = {
     "circuit": {"dashes": True},
     "logical": {"dashes": LinePattern.logical, "width": 3, "color": "#f1c232"},
-    "power": {"dashes": LinePattern.power},
+    "power": {"dashes": LinePattern.power, "arrows": "to"},
+    "power cable": {"arrows": "to"},
 }
 
 
-def render_graph(graph, group_id="default"):
-    """Return the topology as JSON-serializable data, or None if there is no graph."""
+def render_graph(graph, view=None):
+    """Return the topology as JSON-serializable data, or None if there is no graph.
+
+    Nodes are placed as in the saved view, if one is given.
+    """
     if graph is None:
         return None
-    positions = _saved_positions(graph, group_id)
+    positions = view.positions if view else {}
     images = _Images()
     return {
-        "nodes": [_node(ref, obj, positions.get(ref), images.url(obj)) for ref, obj in graph.nodes.items()],
+        "nodes": [
+            _node(ref, obj, positions.get(node_id(ref)) or _custom_field_position(obj), images.url(obj))
+            for ref, obj in graph.nodes.items()
+        ],
         "edges": [_edge(number, edge, graph.nodes) for number, edge in enumerate(graph.edges, start=1)],
-        "group": group_id,
+        "view": str(view.pk) if view else None,
     }
-
-
-def _node_id(ref):
-    return f"{ID_PREFIXES[ref.model]}{ref.pk}"
 
 
 def _label(obj):
@@ -65,7 +51,11 @@ def _details(obj):
     if isinstance(obj, Circuit):
         return [("Provider", obj.provider.name), ("Type", obj.circuit_type.name)]
     if isinstance(obj, PowerPanel):
-        return [("Location", obj.location.name)]
+        return [
+            ("Location", obj.location.name),
+            ("Type", obj.get_panel_type_display()),
+            ("Power Path", obj.get_power_path_display()),
+        ]
     if isinstance(obj, PowerFeed):
         return [
             ("Power Panel", obj.power_panel.name),
@@ -74,6 +64,8 @@ def _details(obj):
             ("Phase", obj.phase),
             ("Amperage", obj.amperage),
             ("Voltage", obj.voltage),
+            ("Breaker", ", ".join(map(str, sorted(obj.get_occupied_positions() or ())))),
+            ("Power Path", obj.get_power_path_display()),
         ]
     position = obj.position
     if position is not None and obj.face:
@@ -98,7 +90,7 @@ def _node(ref, obj, position, image):
     # vis-network needs coordinates on every node. Otherwise it misplaces those that have a saved position.
     x, y = position or (0, 0)
     node = {
-        "id": _node_id(ref),
+        "id": node_id(ref),
         "name": label,
         "label": label,
         "title": format_html("<table><tbody> {}</tbody></table>", rows),
@@ -127,8 +119,8 @@ def _edge(number, edge, nodes):
 
     data = {
         "id": number,
-        "from": _node_id(edge.a.node),
-        "to": _node_id(edge.b.node),
+        "from": node_id(edge.a.node),
+        "to": node_id(edge.b.node),
         "color": "#2b7ce9",
         # The page inserts titles as HTML, so every value must be escaped.
         "title": format_html("{} between<br>{}<br>{}", title, *ends),
@@ -139,21 +131,6 @@ def _edge(number, edge, nodes):
     if edge.color:
         data["color"] = f"#{edge.color}"
     return data
-
-
-def _saved_positions(graph, group_id):
-    """Map nodes to their saved (x, y) position in the coordinate group."""
-    if group_id in (None, "default"):
-        group_id = Coordinate.get_or_create_default_group()
-    else:
-        group_id = get_object_or_404(CoordinateGroup, pk=group_id).pk
-
-    positions = {ref: _custom_field_position(obj) for ref, obj in graph.nodes.items()}
-    for model in {ref.model for ref in graph.nodes}:
-        rows = COORDINATE_MODELS[model].objects.filter(group=group_id or None).values_list("device_id", "x", "y")
-        saved = {pk: (x, y) for pk, x, y in rows}
-        positions.update((ref, saved[ref.pk]) for ref in graph.nodes if ref.model is model and ref.pk in saved)
-    return positions
 
 
 def _custom_field_position(obj):
@@ -178,7 +155,11 @@ class _Images:  # pylint: disable=too-few-public-methods
             key, name = obj.role_id, obj.role.name
         else:
             key, name = ContentType.objects.get_for_model(obj).pk, get_model_slug(type(obj))
-        if key not in self.urls:
+        # Some types of power panel, such as a UPS, have an icon of their own.
+        variant = obj.panel_type if isinstance(obj, PowerPanel) else ""
+        if (key, variant) not in self.urls:
             image = self.configured.get(key)
-            self.urls[key] = image.get_image_url() if image else find_image_url(name)
-        return self.urls[key]
+            if image is None and variant and find_image_in_dir(variant, CONF_IMAGE_DIR):
+                name = variant
+            self.urls[key, variant] = image.get_image_url() if image else find_image_url(name)
+        return self.urls[key, variant]

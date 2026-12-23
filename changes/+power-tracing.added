@@ -1,0 +1,2 @@
+Added power tracing from the selected devices back to the source, over PDUs, UPSs, power feeds and power panels.
+Added power data to the demo command, with redundant paths from the utility to each device.

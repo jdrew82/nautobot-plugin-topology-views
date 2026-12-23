@@ -40,11 +40,12 @@ class TopologyTestCase(TestCase):
     """
 
     home_url = "plugins:nautobot_topology:home"
+    demo_options = ("--no-power",)
 
     @classmethod
     def setUpTestData(cls):
         """Create the demo sites: 16 devices and 26 interface cables."""
-        call_command("populate_topology_demo", stdout=StringIO())
+        call_command("populate_topology_demo", *cls.demo_options, stdout=StringIO())
         cls.nyc = Location.objects.get(name="NYC-DC1")
         cls.lax = Location.objects.get(name="LAX-DC1")
 

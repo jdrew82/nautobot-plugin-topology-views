@@ -1,27 +1,21 @@
 """Views for nautobot_topology."""
 
-# Module aggregates UI and coordinate CRUD.
-# pylint: disable=too-many-lines
-
 import time
 from functools import reduce
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Count
+from django.core.exceptions import ValidationError
 from django.db.models.functions import Lower
-from django.http import HttpRequest, HttpResponseRedirect, QueryDict
+from django.http import Http404, HttpRequest, HttpResponseRedirect, QueryDict
 from django.shortcuts import render
+from django.urls import reverse
 from django.views.generic import View
-from nautobot.apps.views import (
-    BulkImportView,
-    ObjectDeleteView,
-    ObjectEditView,
-    ObjectListView,
-    ObjectView,
-)
+from nautobot.apps.ui import Button, ObjectDetailContent, ObjectFieldsPanel, SectionChoices
+from nautobot.apps.views import NautobotUIViewSet
 from nautobot.circuits.models import Circuit
 from nautobot.core.forms.forms import DynamicFilterFormSet
 from nautobot.core.utils.requests import get_filterable_params_from_filter_params
@@ -34,49 +28,24 @@ from nautobot.dcim.models import (
 )
 from nautobot.extras.models import Role
 
-from nautobot_topology.filters import (
-    CircuitCoordinateFilterSet,
-    CoordinateFilterSet,
-    DeviceFilterSet,
-    PowerFeedCoordinateFilterSet,
-    PowerPanelCoordinateFilterSet,
-)
+from nautobot_topology.api.serializers import TopologyViewSerializer
+from nautobot_topology.filters import DeviceFilterSet, TopologyViewFilterSet
 from nautobot_topology.forms import (
-    CircuitCoordinateFilterForm,
-    CircuitCoordinatesForm,
-    CircuitCoordinatesImportForm,
-    CoordinateFilterForm,
-    CoordinateGroupsForm,
-    CoordinateGroupsImportForm,
-    CoordinatesForm,
-    CoordinatesImportForm,
     DeviceFilterForm,
     IndividualOptionsForm,
-    PowerFeedCoordinateFilterForm,
-    PowerFeedCoordinatesForm,
-    PowerFeedCoordinatesImportForm,
-    PowerPanelCoordinateFilterForm,
-    PowerPanelCoordinatesForm,
-    PowerPanelCoordinatesImportForm,
+    TopologyViewBulkEditForm,
+    TopologyViewFilterForm,
+    TopologyViewForm,
 )
 from nautobot_topology.graph import build_graph, render_graph
 from nautobot_topology.models import (
+    DEFAULT_VIEW_NAME,
     INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS,
-    CircuitCoordinate,
-    Coordinate,
-    CoordinateGroup,
     IndividualOptions,
-    PowerFeedCoordinate,
-    PowerPanelCoordinate,
     RoleImage,
+    TopologyView,
 )
-from nautobot_topology.tables import (
-    CircuitCoordinateTable,
-    CoordinateGroupTable,
-    CoordinateTable,
-    PowerFeedCoordinateTable,
-    PowerPanelCoordinateTable,
-)
+from nautobot_topology.tables import TopologyViewTable
 from nautobot_topology.utils import (
     CONF_IMAGE_DIR,
     IMAGE_FILETYPES,
@@ -89,7 +58,7 @@ from nautobot_topology.utils import (
 
 _TOPOLOGY_NON_FILTER_PARAMS = (
     frozenset(ObjectListViewMixin.non_filter_params)
-    | frozenset(("draw_init", "group"))
+    | frozenset(("draw_init", "view"))
     | frozenset(f for f in INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS if f != "draw_default_layout")
 )
 
@@ -115,11 +84,31 @@ def filtered_topology_devices_and_options(request, user):
     return queryset, individual_options
 
 
+def requested_topology_view(request):
+    """Return the saved view that the request names, or else the default view if it exists."""
+    params = getattr(request, "query_params", request.GET)
+    if not params.get("view"):
+        # Everyone who can open the topology sees the default positions.
+        return TopologyView.objects.filter(name=DEFAULT_VIEW_NAME).first()
+    try:
+        return TopologyView.objects.restrict(request.user, "view").get(pk=params["view"])
+    except (TopologyView.DoesNotExist, ValidationError) as error:
+        raise Http404("Saved view not found") from error
+
+
 def topology_data_from_request(request, queryset, individual_options):
     """Build topology nodes/edges from request query params and a filtered Device queryset."""
     flags = topology_request_flags(request)
     graph = build_graph(queryset, request.user, flags, ignored_types=individual_options.ignore_cable_type)
-    return render_graph(graph, flags["group_id"])
+    return render_graph(graph, requested_topology_view(request))
+
+
+def save_as_view_url(request):
+    """Return the address of a form that saves the current topology as a new view."""
+    initial = {"query": TopologyView.clean_query(request.GET.urlencode())}
+    if source := requested_topology_view(request):
+        initial["copy_positions_from"] = source.pk
+    return f"{reverse('plugins:nautobot_topology:topologyview_add')}?{urlencode(initial)}"
 
 
 class TopologyHomeView(PermissionRequiredMixin, View):
@@ -132,6 +121,9 @@ class TopologyHomeView(PermissionRequiredMixin, View):
         request,
     ):
         """Render topology home (redirect to saved defaults, or draw canvas from GET filters)."""
+        if set(request.GET) == {"view"} and request.GET["view"] and (query := requested_topology_view(request).query):
+            return HttpResponseRedirect(f"{request.path}?{query}&{request.GET.urlencode()}")
+
         self.filterset = DeviceFilterSet
         self.queryset, individual_options = filtered_topology_devices_and_options(request, request.user)
         self.model = self.queryset.model
@@ -207,6 +199,7 @@ class TopologyHomeView(PermissionRequiredMixin, View):
                 "dynamic_filter_form": get_topology_dynamic_filter_form(),
                 "filter_params": get_topology_filter_display_params(request, self.queryset),
                 "topology_data": topo_data,
+                "save_as_view_url": save_as_view_url(request) if topo_data else None,
                 "broken_image": find_image_url("role-unknown"),
                 "model": self.model,
                 "basepath": settings.FORCE_SCRIPT_NAME or "",
@@ -272,7 +265,7 @@ class TopologyImagesView(PermissionRequiredMixin, View):
         role_images = RoleImage.objects.all()
 
         for role_image in role_images:
-            roles[role_image.model_role.name]["image"] = role_image.get_image_url()
+            roles[role_image.role_name]["image"] = role_image.get_image_url()
 
         return render(
             request,
@@ -285,273 +278,35 @@ class TopologyImagesView(PermissionRequiredMixin, View):
         )
 
 
-class CircuitCoordinateView(PermissionRequiredMixin, ObjectView):
-    """Detail view for a CircuitCoordinate."""
-
-    permission_required = "nautobot_topology.view_coordinate"
-
-    queryset = CircuitCoordinate.objects.all()
-
-
-class CircuitCoordinateAddView(PermissionRequiredMixin, ObjectEditView):
-    """View for creating a CircuitCoordinate."""
-
-    permission_required = "nautobot_topology.add_coordinate"
-
-    queryset = CircuitCoordinate.objects.all()
-    model_form = CircuitCoordinatesForm
-
-
-class CircuitCoordinateBulkImportView(BulkImportView):
-    """View for bulk importing CircuitCoordinate objects."""
-
-    queryset = CircuitCoordinate.objects.all()
-    model_form = CircuitCoordinatesImportForm
-
-
-class CircuitCoordinateListView(PermissionRequiredMixin, ObjectListView):
-    """List view for CircuitCoordinate objects."""
-
-    permission_required = "nautobot_topology.view_coordinate"
-
-    queryset = CircuitCoordinate.objects.all()
-    table = CircuitCoordinateTable
-    filterset = CircuitCoordinateFilterSet
-    filterset_form = CircuitCoordinateFilterForm
-
-
-class CircuitCoordinateEditView(PermissionRequiredMixin, ObjectEditView):
-    """View for editing a CircuitCoordinate."""
-
-    permission_required = "nautobot_topology.change_coordinate"
-
-    queryset = CircuitCoordinate.objects.all()
-    model_form = CircuitCoordinatesForm
-
-
-class CircuitCoordinateDeleteView(PermissionRequiredMixin, ObjectDeleteView):
-    """View for deleting a CircuitCoordinate."""
-
-    permission_required = "nautobot_topology.delete_coordinate"
-
-    queryset = CircuitCoordinate.objects.all()
-
-
-class PowerPanelCoordinateView(PermissionRequiredMixin, ObjectView):
-    """Detail view for a PowerPanelCoordinate."""
-
-    permission_required = "nautobot_topology.view_coordinate"
-
-    queryset = PowerPanelCoordinate.objects.all()
-
-
-class PowerPanelCoordinateAddView(PermissionRequiredMixin, ObjectEditView):
-    """View for creating a PowerPanelCoordinate."""
-
-    permission_required = "nautobot_topology.add_coordinate"
-
-    queryset = PowerPanelCoordinate.objects.all()
-    model_form = PowerPanelCoordinatesForm
-
-
-class PowerPanelCoordinateBulkImportView(BulkImportView):
-    """View for bulk importing PowerPanelCoordinate objects."""
-
-    queryset = PowerPanelCoordinate.objects.all()
-    model_form = PowerPanelCoordinatesImportForm
-
-
-class PowerPanelCoordinateListView(PermissionRequiredMixin, ObjectListView):
-    """List view for PowerPanelCoordinate objects."""
-
-    permission_required = "nautobot_topology.view_coordinate"
-
-    queryset = PowerPanelCoordinate.objects.all()
-    table = PowerPanelCoordinateTable
-    filterset = PowerPanelCoordinateFilterSet
-    filterset_form = PowerPanelCoordinateFilterForm
-
-
-class PowerPanelCoordinateEditView(PermissionRequiredMixin, ObjectEditView):
-    """View for editing a PowerPanelCoordinate."""
-
-    permission_required = "nautobot_topology.change_coordinate"
-
-    queryset = PowerPanelCoordinate.objects.all()
-    model_form = PowerPanelCoordinatesForm
-
-
-class PowerPanelCoordinateDeleteView(PermissionRequiredMixin, ObjectDeleteView):
-    """View for deleting a PowerPanelCoordinate."""
-
-    permission_required = "nautobot_topology.delete_coordinate"
-
-    queryset = PowerPanelCoordinate.objects.all()
-
-
-class PowerFeedCoordinateView(PermissionRequiredMixin, ObjectView):
-    """Detail view for a PowerFeedCoordinate."""
-
-    permission_required = "nautobot_topology.view_coordinate"
-
-    queryset = PowerFeedCoordinate.objects.all()
-
-
-class PowerFeedCoordinateAddView(PermissionRequiredMixin, ObjectEditView):
-    """View for creating a PowerFeedCoordinate."""
-
-    permission_required = "nautobot_topology.add_coordinate"
-
-    queryset = PowerFeedCoordinate.objects.all()
-    model_form = PowerFeedCoordinatesForm
-
-
-class PowerFeedCoordinateBulkImportView(BulkImportView):
-    """View for bulk importing PowerFeedCoordinate objects."""
-
-    queryset = PowerFeedCoordinate.objects.all()
-    model_form = PowerFeedCoordinatesImportForm
-
-
-class PowerFeedCoordinateListView(PermissionRequiredMixin, ObjectListView):
-    """List view for PowerFeedCoordinate objects."""
-
-    permission_required = "nautobot_topology.view_coordinate"
-
-    queryset = PowerFeedCoordinate.objects.all()
-    table = PowerFeedCoordinateTable
-    filterset = PowerFeedCoordinateFilterSet
-    filterset_form = PowerFeedCoordinateFilterForm
-
-
-class PowerFeedCoordinateEditView(PermissionRequiredMixin, ObjectEditView):
-    """View for editing a PowerFeedCoordinate."""
-
-    permission_required = "nautobot_topology.change_coordinate"
-
-    queryset = PowerFeedCoordinate.objects.all()
-    model_form = PowerFeedCoordinatesForm
-
-
-class PowerFeedCoordinateDeleteView(PermissionRequiredMixin, ObjectDeleteView):
-    """View for deleting a PowerFeedCoordinate."""
-
-    permission_required = "nautobot_topology.delete_coordinate"
-
-    queryset = PowerFeedCoordinate.objects.all()
-
-
-class CoordinateView(PermissionRequiredMixin, ObjectView):
-    """Detail view for a Coordinate."""
-
-    permission_required = "nautobot_topology.view_coordinate"
-
-    queryset = Coordinate.objects.all()
-
-
-class CoordinateAddView(PermissionRequiredMixin, ObjectEditView):
-    """View for creating a Coordinate."""
-
-    permission_required = "nautobot_topology.add_coordinate"
-
-    queryset = Coordinate.objects.all()
-    model_form = CoordinatesForm
-
-
-class CoordinateBulkImportView(BulkImportView):
-    """View for bulk importing Coordinate objects."""
-
-    queryset = Coordinate.objects.all()
-    model_form = CoordinatesImportForm
-
-
-class CoordinateListView(PermissionRequiredMixin, ObjectListView):
-    """List view for Coordinate objects."""
-
-    permission_required = "nautobot_topology.view_coordinate"
-
-    queryset = Coordinate.objects.all()
-    table = CoordinateTable
-    filterset = CoordinateFilterSet
-    filterset_form = CoordinateFilterForm
-
-
-class CoordinateEditView(PermissionRequiredMixin, ObjectEditView):
-    """View for editing a Coordinate."""
-
-    permission_required = "nautobot_topology.change_coordinate"
-
-    queryset = Coordinate.objects.all()
-    model_form = CoordinatesForm
-
-
-class CoordinateDeleteView(PermissionRequiredMixin, ObjectDeleteView):
-    """View for deleting a Coordinate."""
-
-    permission_required = "nautobot_topology.delete_coordinate"
-
-    queryset = Coordinate.objects.all()
-
-
-class CoordinateGroupView(PermissionRequiredMixin, ObjectView):
-    """Detail view for a CoordinateGroup."""
-
-    permission_required = "nautobot_topology.view_coordinategroup"
-
-    queryset = CoordinateGroup.objects.all()
-
-    def get_extra_context(self, request, instance):
-        """Attach per-type coordinate querysets for the group detail template."""
-        return {
-            "coordinate_tables": [
-                ("Circuit Coordinates", instance.circuitcoordinate_set.all()),
-                ("Power Panel Coordinates", instance.powerpanelcoordinate_set.all()),
-                ("Power Feed Coordinates", instance.powerfeedcoordinate_set.all()),
-                ("Device Coordinates", instance.coordinate_set.all()),
-            ],
-        }
-
-
-class CoordinateGroupAddView(PermissionRequiredMixin, ObjectEditView):
-    """View for creating a CoordinateGroup."""
-
-    permission_required = "nautobot_topology.add_coordinategroup"
-
-    queryset = CoordinateGroup.objects.all()
-    model_form = CoordinateGroupsForm
-
-
-class CoordinateGroupBulkImportView(BulkImportView):
-    """View for bulk importing CoordinateGroup objects."""
-
-    queryset = CoordinateGroup.objects.all()
-    model_form = CoordinateGroupsImportForm
-
-
-class CoordinateGroupListView(PermissionRequiredMixin, ObjectListView):
-    """List view for CoordinateGroup objects."""
-
-    permission_required = "nautobot_topology.view_coordinategroup"
-
-    queryset = CoordinateGroup.objects.annotate(devices=Count("coordinate"))
-    table = CoordinateGroupTable
-
-
-class CoordinateGroupEditView(PermissionRequiredMixin, ObjectEditView):
-    """View for editing a CoordinateGroup."""
-
-    permission_required = "nautobot_topology.change_coordinategroup"
-
-    queryset = CoordinateGroup.objects.all()
-    model_form = CoordinateGroupsForm
-
-
-class CoordinateGroupDeleteView(PermissionRequiredMixin, ObjectDeleteView):
-    """View for deleting a CoordinateGroup."""
-
-    permission_required = "nautobot_topology.delete_coordinategroup"
-
-    queryset = CoordinateGroup.objects.all()
+class TopologyLinkButton(Button):
+    """Opens a saved view on the topology page."""
+
+    def get_link(self, context):
+        """Return the address of the topology."""
+        return context["object"].get_topology_url()
+
+
+class TopologyViewUIViewSet(NautobotUIViewSet):
+    """List, detail and edit pages of saved views."""
+
+    queryset = TopologyView.objects.all()
+    serializer_class = TopologyViewSerializer
+    table_class = TopologyViewTable
+    filterset_class = TopologyViewFilterSet
+    filterset_form_class = TopologyViewFilterForm
+    form_class = TopologyViewForm
+    bulk_update_form_class = TopologyViewBulkEditForm
+
+    object_detail_content = ObjectDetailContent(
+        panels=(
+            ObjectFieldsPanel(
+                section=SectionChoices.LEFT_HALF,
+                weight=100,
+                fields=("name", "description", "query", "saved_positions"),
+            ),
+        ),
+        extra_buttons=(TopologyLinkButton(label="Open Topology", icon="mdi-graph-outline", weight=100),),
+    )
 
 
 class TopologyIndividualOptionsView(PermissionRequiredMixin, View):

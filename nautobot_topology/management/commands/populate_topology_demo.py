@@ -14,10 +14,14 @@ from nautobot.dcim.models import (
     Location,
     LocationType,
     Manufacturer,
+    PowerFeed,
+    PowerPanel,
     Rack,
 )
 from nautobot.extras.models import Role, Status, Tag
 from nautobot.ipam.models import IPAddress, IPAddressToInterface, Namespace, Prefix
+
+from nautobot_topology.management.demo_power import DemoPower
 
 DEMO_TAG_NAME = "topology-demo"
 
@@ -105,13 +109,18 @@ class Command(BaseCommand):
             action="store_true",
             help="Remove all demo objects (identified by the 'topology-demo' tag).",
         )
+        parser.add_argument(
+            "--no-power",
+            action="store_true",
+            help="Leave out the power panels, power feeds, UPSs and PDUs.",
+        )
 
     def handle(self, *args, **options):
         """Populate demo topology data or flush objects tagged as demo."""
         if options["flush"]:
             self._flush()
             return
-        self._populate()
+        self._populate(power=not options["no_power"])
 
     # ------------------------------------------------------------------
     # Flush
@@ -129,6 +138,13 @@ class Command(BaseCommand):
             count = cables.count()
             cables.delete()
             self.stdout.write(f"  Deleted {count} cables")
+
+            # Delete power feeds, then the panels that they connect
+            for model_cls in (PowerFeed, PowerPanel):
+                objects = model_cls.objects.filter(tags=tag)
+                count = objects.count()
+                objects.delete()
+                self.stdout.write(f"  Deleted {count} {model_cls._meta.verbose_name_plural}")
 
             # Delete circuit terminations + circuits
             circuits = Circuit.objects.filter(tags=tag)
@@ -174,7 +190,7 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------
 
     @transaction.atomic
-    def _populate(self):  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
+    def _populate(self, power):  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
         self.stdout.write("Creating demo topology data...")
 
         # -- Tag --
@@ -182,14 +198,14 @@ class Command(BaseCommand):
             name=DEMO_TAG_NAME, defaults={"description": "Auto-generated demo data for Topology"}
         )
         # Ensure tag applies to all the content types we need
-        for model_cls in (Device, Location, Rack, Cable, Circuit, IPAddress, Prefix):
+        for model_cls in (Device, Location, Rack, Cable, Circuit, IPAddress, Prefix, PowerFeed, PowerPanel):
             ct = ContentType.objects.get_for_model(model_cls)
             if not demo_tag.content_types.filter(pk=ct.pk).exists():
                 demo_tag.content_types.add(ct)
 
         # -- Statuses --
         active_status = _get_or_create_status("Active", Device)
-        for cls in (Location, Rack, Cable, Circuit, IPAddress, Prefix):
+        for cls in (Location, Rack, Cable, Circuit, IPAddress, Prefix, PowerFeed):
             _get_or_create_status("Active", cls)
         connected_status = _get_or_create_status("Connected", Cable, color="4caf50")
 
@@ -526,6 +542,10 @@ class Command(BaseCommand):
             lo_octet += 1
 
         self.stdout.write(f"  Assigned loopback IPs to {len(all_devices)} devices")
+
+        if power:
+            DemoPower(demo_tag, _get_or_create_role).create([site_def["name"] for site_def in SITES])
+            self.stdout.write("  Created the power topology")
 
         # ------------------------------------------------------------------
         # Summary

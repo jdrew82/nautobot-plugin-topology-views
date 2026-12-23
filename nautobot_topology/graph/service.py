@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import replace
+from uuid import UUID
 
 from nautobot.circuits.models import Circuit
 from nautobot.dcim.models import Device, PowerFeed, PowerPanel
@@ -9,13 +10,27 @@ from nautobot.dcim.models import Device, PowerFeed, PowerPanel
 from nautobot_topology.graph.base import Context, Graph, NodeRef
 from nautobot_topology.graph.providers import PROVIDERS, CableProvider
 
-# Relations that the renderer reads, by node type.
-RELATED = {
+# The types of nodes, with the relations that the renderer reads.
+NODE_TYPES = {
     Circuit: ("provider", "circuit_type"),
     Device: ("device_type__manufacturer", "location", "primary_ip4", "primary_ip6", "rack", "role"),
     PowerFeed: ("power_panel",),
     PowerPanel: ("location",),
 }
+
+
+def node_id(ref):
+    """Return the id that stands for a node outside of the graph, such as on the page and in saved views."""
+    return f"{ref.model._meta.label_lower}:{ref.pk}"
+
+
+def parse_node_id(value):
+    """Return the reference for a node id, or None if it is not valid."""
+    try:
+        label, pk = value.split(":")
+        return NodeRef({model._meta.label_lower: model for model in NODE_TYPES}[label], UUID(pk))
+    except (AttributeError, KeyError, ValueError):
+        return None
 
 
 def build_graph(queryset, user, flags, ignored_types=""):
@@ -64,7 +79,7 @@ def _load_nodes(graph, context):
 
     viewable = {}
     for model, model_pks in pks.items():
-        queryset = context.viewable(model).filter(pk__in=model_pks).select_related(*RELATED.get(model, ()))
+        queryset = context.viewable(model).filter(pk__in=model_pks).select_related(*NODE_TYPES[model])
         viewable.update((NodeRef(model, obj.pk), obj) for obj in queryset)
 
     graph.edges = [edge for edge in graph.edges if edge.a.node in viewable and edge.b.node in viewable]

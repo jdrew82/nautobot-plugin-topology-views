@@ -1,26 +1,29 @@
 """REST API views for nautobot_topology."""
 
 from typing import Dict
+from uuid import UUID
 
 from django.conf import settings
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 from drf_spectacular.utils import extend_schema
-from nautobot.circuits.models import Circuit
-from nautobot.dcim.models import Device, PowerFeed, PowerPanel
+from nautobot.dcim.models import Device
 from nautobot.extras.api.views import NautobotModelViewSet
 from nautobot.extras.models import Role
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.viewsets import ReadOnlyModelViewSet, ViewSet
+from rest_framework.viewsets import GenericViewSet, ViewSet
 
-import nautobot_topology.models
 from nautobot_topology.api.serializers import (
     RoleImageSerializer,
     TopologyDummySerializer,
+    TopologyViewSerializer,
 )
-from nautobot_topology.models import CoordinateGroup, RoleImage
+from nautobot_topology.filters import TopologyViewFilterSet
+from nautobot_topology.graph import node_id, parse_node_id
+from nautobot_topology.models import DEFAULT_VIEW_NAME, RoleImage, TopologyView
 from nautobot_topology.utils import export_data_to_xml, get_image_from_url
 from nautobot_topology.views import (
     filtered_topology_devices_and_options,
@@ -28,79 +31,56 @@ from nautobot_topology.views import (
 )
 
 
-class SaveCoordsViewSet(PermissionRequiredMixin, ReadOnlyModelViewSet):  # pylint: disable=too-many-ancestors
-    """API endpoint for saving node coordinates on the topology canvas."""
+class TopologyViewViewSet(NautobotModelViewSet):  # pylint: disable=too-many-ancestors
+    """REST API for saved views."""
 
-    permission_required = "nautobot_topology.change_coordinate"
+    queryset = TopologyView.objects.all()
+    serializer_class = TopologyViewSerializer
+    filterset_class = TopologyViewFilterSet
 
-    queryset = Device.objects.none()
+
+class SaveCoordsViewSet(GenericViewSet):
+    """API endpoint for saving node positions on the topology canvas."""
+
+    # Nautobot requires permission to change objects of this queryset.
+    queryset = TopologyView.objects.all()
     serializer_class = TopologyDummySerializer
 
     @action(detail=False, methods=["patch"])
-    def save_coords(self, request):  # pylint: disable=too-many-branches
-        """Persist x/y for a topology node (device, circuit, or power object)."""
+    @extend_schema(exclude=True)
+    def save_coords(self, request):
+        """Save the position of a node in a view, or in the default view if none is given."""
         if not settings.PLUGINS_CONFIG["nautobot_topology"]["allow_coordinates_saving"]:
-            return Response({"status": "not allowed to save coords"}, status=500)
+            return Response({"status": "Saving positions is not allowed."}, status=403)
 
-        device_id = request.data.get("node_id")
-        if not device_id:
-            return Response({"status": "invalid node_id in body"}, status=400)
-
-        x_coord = request.data.get("x", None)
-        y_coord = request.data.get("y", None)
-        group_id = request.data.get("group", "None")
-
-        model_name = None
-        actual_device = None
-        if device_id.startswith("c"):
-            device_id = device_id.lstrip("c")
-            actual_device = Circuit.objects.get(id=device_id)
-            model_name = "CircuitCoordinate"
-        elif device_id.startswith("p"):
-            device_id = device_id.lstrip("p")
-            actual_device = PowerPanel.objects.get(id=device_id)
-            model_name = "PowerPanelCoordinate"
-        elif device_id.startswith("f"):
-            device_id = device_id.lstrip("f")
-            actual_device = PowerFeed.objects.get(id=device_id)
-            model_name = "PowerFeedCoordinate"
-        elif device_id.isnumeric():
-            actual_device = Device.objects.get(id=device_id)
-            model_name = "Coordinate"
-
-        if not actual_device:
-            return Response({"status": "invalid node_id in body"}, status=400)
-
-        model_class = getattr(nautobot_topology.models, model_name)
-
-        if group_id is None or group_id == "default":
-            group_id = model_class.get_or_create_default_group(group_id)
-            if not group_id:
-                return Response({"status": "Error while creating default group."}, status=500)
-
+        ref = parse_node_id(request.data.get("node_id"))
         try:
-            if CoordinateGroup.objects.filter(pk=group_id):
-                group = CoordinateGroup.objects.get(pk=group_id)
-                # Hen-and-egg-problem. Thanks, Django! By default, Django updates records that
-                # already exist and inserts otherwise. This does not work with our
-                # unique_together key if no pk is given. But: No record, no pk.
-                if not model_class.objects.filter(group=group, device=actual_device):
-                    # Unique group/device pair does not exist. Prepare new data set
-                    coords = model_class(group=group, device=actual_device, x=x_coord, y=y_coord)
-                else:
-                    # Unique group/device pair already exists. Update data
-                    coords = model_class(
-                        pk=model_class.objects.get(group=group, device=actual_device).pk,
-                        group=group,
-                        device=actual_device,
-                        x=x_coord,
-                        y=y_coord,
-                    )
-                coords.save()
-        except Exception:  # pylint: disable=broad-exception-caught
-            return Response({"status": "Coordinates could not be saved."}, status=500)
+            position = [round(float(request.data.get(axis))) for axis in ("x", "y")]
+            view_pk = UUID(request.data["view"]) if request.data.get("view") else None
+        except (AttributeError, OverflowError, TypeError, ValueError):
+            ref = None
+        if ref is None:
+            return Response({"status": "Invalid node, position or view."}, status=400)
 
-        return Response({"status": "saved coords"})
+        if not ref.model.objects.restrict(request.user, "view").filter(pk=ref.pk).exists():
+            return Response({"status": "Node not found."}, status=404)
+
+        with transaction.atomic():
+            if view_pk is None:
+                view_pk = TopologyView.objects.get_or_create(
+                    name=DEFAULT_VIEW_NAME,
+                    defaults={"description": "Positions in topologies that are opened without a saved view"},
+                )[0].pk
+            if not TopologyView.objects.restrict(request.user, "change").filter(pk=view_pk).exists():
+                transaction.set_rollback(True)
+                return Response({"status": "Saved view not found."}, status=404)
+            # The page saves several nodes at once in parallel requests, which must not overwrite each other.
+            view = TopologyView.objects.select_for_update().get(pk=view_pk)
+            view.positions[node_id(ref)] = position
+            # Skip save(), which would log a change with every position whenever a node is moved.
+            TopologyView.objects.filter(pk=view_pk).update(positions=view.positions)
+
+        return Response({"status": "Position saved."})
 
 
 class ExportTopoToXML(PermissionRequiredMixin, ViewSet):
@@ -144,15 +124,18 @@ class SaveRoleImageViewSet(NautobotModelViewSet):  # pylint: disable=too-many-an
 
         device_roles = {}
         for k, v in request.data.items():
-            if k.isdigit() and v.startswith(settings.STATIC_URL):
-                device_roles[k] = v[len(settings.STATIC_URL) :]
+            if v.startswith(settings.STATIC_URL) and not k.startswith("ct"):
+                try:
+                    device_roles[UUID(k)] = v[len(settings.STATIC_URL) :]
+                except ValueError:
+                    return JsonResponse({"status": f"Invalid role id: {k}"}, status=400)
 
         content_type_ids = {}
         for k, v in request.data.items():
             if k.startswith("ct") and k[2:].isdigit() and v.startswith(settings.STATIC_URL):
-                content_type_ids[k[2:]] = v[len(settings.STATIC_URL) :]
+                content_type_ids[int(k[2:])] = v[len(settings.STATIC_URL) :]
 
-        roles: Dict[int, Role] = Role.objects.in_bulk(device_roles.keys())
+        roles: Dict[UUID, Role] = Role.objects.in_bulk(device_roles.keys())
         content_types: Dict[int, ContentType] = ContentType.objects.in_bulk(content_type_ids.keys())
 
         if len(roles) != len(device_roles):

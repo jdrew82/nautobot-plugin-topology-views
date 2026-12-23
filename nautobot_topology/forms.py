@@ -3,24 +3,21 @@
 from django import forms
 from django.conf import settings
 from django.utils.translation import gettext as _
-from nautobot.circuits.models import Circuit
+from nautobot.apps.forms import (
+    DynamicModelChoiceField,
+    NautobotBulkEditForm,
+    NautobotModelForm,
+    TagsBulkEditFormMixin,
+)
 from nautobot.core.forms import BOOLEAN_WITH_BLANK_CHOICES
 from nautobot.core.forms.fields import DynamicModelMultipleChoiceField, TagFilterField
 from nautobot.dcim.choices import DeviceStatusChoices
-from nautobot.dcim.models import Device, DeviceType, Location, Manufacturer, Platform, PowerFeed, PowerPanel, Rack
+from nautobot.dcim.models import Device, DeviceType, Location, Manufacturer, Platform, Rack
 from nautobot.extras.forms.base import NautobotFilterForm
 from nautobot.extras.models import Role
 from nautobot.tenancy.forms import TenancyFilterForm
 
-from nautobot_topology.models import (
-    INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS,
-    CircuitCoordinate,
-    Coordinate,
-    CoordinateGroup,
-    IndividualOptions,
-    PowerFeedCoordinate,
-    PowerPanelCoordinate,
-)
+from nautobot_topology.models import INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS, IndividualOptions, TopologyView
 
 
 class DeviceFilterForm(TenancyFilterForm, NautobotFilterForm):  # pylint: disable=too-many-ancestors
@@ -34,7 +31,7 @@ class DeviceFilterForm(TenancyFilterForm, NautobotFilterForm):  # pylint: disabl
     #     (
     #         _("Options"),
     #         (
-    #             "group",
+    #             "view",
     #             "save_coords",
     #             "show_unconnected",
     #             "show_cables",
@@ -72,10 +69,11 @@ class DeviceFilterForm(TenancyFilterForm, NautobotFilterForm):  # pylint: disabl
     #         ),
     #     ),
     # )
-    group = forms.ModelChoiceField(
-        queryset=CoordinateGroup.objects.all(),
+    view = DynamicModelChoiceField(
+        queryset=TopologyView.objects.all(),
         required=False,
-        label=_("Coordinate group"),
+        label=_("Saved view"),
+        help_text=_("Places the nodes as in this view."),
     )
     id = DynamicModelMultipleChoiceField(
         queryset=Device.objects.all(),
@@ -165,177 +163,60 @@ class DeviceFilterForm(TenancyFilterForm, NautobotFilterForm):  # pylint: disabl
     )
     show_neighbors = forms.BooleanField(label=_("Show Neighbors"), required=False, initial=False)
     show_circuit = forms.BooleanField(label=_("Show Circuit Terminations"), required=False, initial=False)
-    show_power = forms.BooleanField(label=_("Show Power Feeds"), required=False, initial=False)
+    show_power = forms.BooleanField(label=_("Show Power"), required=False, initial=False)
 
 
-class CoordinateGroupsForm(forms.ModelForm):
-    """Form for creating and editing CoordinateGroup objects."""
+class TopologyViewForm(NautobotModelForm):  # pylint: disable=too-many-ancestors
+    """Form for creating and editing TopologyView objects."""
 
-    fieldsets = (("Group Details", ("name", "description")),)
-
-    class Meta:
-        """Model metadata."""
-
-        model = CoordinateGroup
-        fields = ("name", "description")
-
-
-class CoordinateGroupsImportForm(forms.ModelForm):
-    """Form for bulk importing CoordinateGroup objects."""
+    copy_positions_from = DynamicModelChoiceField(
+        queryset=TopologyView.objects.all(),
+        required=False,
+        label=_("Copy node positions from"),
+        help_text=_("Replaces the positions that are saved in this view."),
+    )
 
     class Meta:
         """Model metadata."""
 
-        model = CoordinateGroup
-        fields = ("name", "description")
+        model = TopologyView
+        # Positions are not meant to be edited by hand.
+        fields = (  # pylint: disable=nb-use-fields-all
+            "name",
+            "description",
+            "query",
+            "copy_positions_from",
+            "tags",
+        )
+        widgets = {"query": forms.Textarea(attrs={"rows": 3})}
+
+    def save(self, *args, **kwargs):
+        """Copy the positions of the chosen view."""
+        if source := self.cleaned_data.get("copy_positions_from"):
+            self.instance.positions = source.positions
+        return super().save(*args, **kwargs)
 
 
-class CircuitCoordinatesForm(forms.ModelForm):
-    """Form for creating and editing CircuitCoordinate objects."""
+class TopologyViewBulkEditForm(TagsBulkEditFormMixin, NautobotBulkEditForm):  # pylint: disable=too-many-ancestors
+    """Form for editing several TopologyView objects."""
 
-    fieldsets = (("CircuitCoordinate", ("group", "device", "x", "y")),)
-
-    class Meta:
-        """Model metadata."""
-
-        model = CircuitCoordinate
-        fields = ("group", "device", "x", "y")
-
-
-class PowerPanelCoordinatesForm(forms.ModelForm):
-    """Form for creating and editing PowerPanelCoordinate objects."""
-
-    fieldsets = (("PowerPanel", ("group", "device", "x", "y")),)
-
-    class Meta:
-        """Model metadata."""
-
-        model = PowerPanelCoordinate
-        fields = ("group", "device", "x", "y")
-
-
-class PowerFeedCoordinatesForm(forms.ModelForm):
-    """Form for creating and editing PowerFeedCoordinate objects."""
-
-    fieldsets = (("PowerFeedCoordinate", ("group", "device", "x", "y")),)
+    pk = forms.ModelMultipleChoiceField(queryset=TopologyView.objects.all(), widget=forms.MultipleHiddenInput)
+    description = forms.CharField(max_length=255, required=False)
 
     class Meta:
         """Model metadata."""
 
-        model = PowerFeedCoordinate
-        fields = ("group", "device", "x", "y")
+        model = TopologyView
+        nullable_fields = ["description"]
 
 
-class CoordinatesForm(forms.ModelForm):
-    """Form for creating and editing Coordinate objects."""
+class TopologyViewFilterForm(NautobotFilterForm):  # pylint: disable=too-many-ancestors
+    """Filter form for the TopologyView list."""
 
-    fieldsets = (("Coordinate", ("group", "device", "x", "y")),)
-
-    class Meta:
-        """Model metadata."""
-
-        model = Coordinate
-        fields = ("group", "device", "x", "y")
-
-
-class CircuitCoordinatesImportForm(forms.ModelForm):
-    """Form for bulk importing CircuitCoordinate objects."""
-
-    class Meta:
-        """Model metadata."""
-
-        model = CircuitCoordinate
-        fields = ("group", "device", "x", "y")
-
-
-class PowerPanelCoordinatesImportForm(forms.ModelForm):
-    """Form for bulk importing PowerPanelCoordinate objects."""
-
-    class Meta:
-        """Model metadata."""
-
-        model = PowerPanelCoordinate
-        fields = ("group", "device", "x", "y")
-
-
-class PowerFeedCoordinatesImportForm(forms.ModelForm):
-    """Form for bulk importing PowerFeedCoordinate objects."""
-
-    class Meta:
-        """Model metadata."""
-
-        model = PowerFeedCoordinate
-        fields = ("group", "device", "x", "y")
-
-
-class CoordinatesImportForm(forms.ModelForm):
-    """Form for bulk importing Coordinate objects."""
-
-    class Meta:
-        """Model metadata."""
-
-        model = Coordinate
-        fields = ("group", "device", "x", "y")
-
-
-class CircuitCoordinateFilterForm(NautobotFilterForm):  # pylint: disable=too-many-ancestors
-    """Filter form for CircuitCoordinate list views."""
-
-    model = CircuitCoordinate
-    fieldsets = ((None, ("q", "filter_id")), ("CircuitCoordinates", ("group", "device", "x", "y")))
-
-    group = forms.ModelMultipleChoiceField(queryset=CoordinateGroup.objects.all(), required=False)
-
-    device = DynamicModelMultipleChoiceField(queryset=Circuit.objects.all(), required=False)
-
-    x = forms.IntegerField(required=False)
-
-    y = forms.IntegerField(required=False)
-
-
-class PowerPanelCoordinateFilterForm(NautobotFilterForm):  # pylint: disable=too-many-ancestors
-    """Filter form for PowerPanelCoordinate list views."""
-
-    model = PowerPanelCoordinate
-    fieldsets = ((None, ("q", "filter_id")), ("PowerPanelCoordinates", ("group", "device", "x", "y")))
-
-    group = forms.ModelMultipleChoiceField(queryset=CoordinateGroup.objects.all(), required=False)
-
-    device = DynamicModelMultipleChoiceField(queryset=PowerPanel.objects.all(), required=False)
-
-    x = forms.IntegerField(required=False)
-
-    y = forms.IntegerField(required=False)
-
-
-class PowerFeedCoordinateFilterForm(NautobotFilterForm):  # pylint: disable=too-many-ancestors
-    """Filter form for PowerFeedCoordinate list views."""
-
-    model = PowerFeedCoordinate
-    fieldsets = ((None, ("q", "filter_id")), ("PowerFeedCoordinates", ("group", "device", "x", "y")))
-
-    group = forms.ModelMultipleChoiceField(queryset=CoordinateGroup.objects.all(), required=False)
-
-    device = DynamicModelMultipleChoiceField(queryset=PowerFeed.objects.all(), required=False)
-
-    x = forms.IntegerField(required=False)
-
-    y = forms.IntegerField(required=False)
-
-
-class CoordinateFilterForm(NautobotFilterForm):  # pylint: disable=too-many-ancestors
-    """Filter form for Coordinate list views."""
-
-    model = Coordinate
-    fieldsets = ((None, ("q", "filter_id")), ("Coordinates", ("group", "device", "x", "y")))
-
-    group = forms.ModelMultipleChoiceField(queryset=CoordinateGroup.objects.all(), required=False)
-
-    device = DynamicModelMultipleChoiceField(queryset=Device.objects.all(), required=False)
-
-    x = forms.IntegerField(required=False)
-
-    y = forms.IntegerField(required=False)
+    model = TopologyView
+    q = forms.CharField(required=False, label=_("Search"))
+    name = forms.CharField(required=False)
+    tags = TagFilterField(TopologyView)
 
 
 class IndividualOptionsForm(forms.ModelForm):
@@ -404,9 +285,8 @@ class IndividualOptionsForm(forms.ModelForm):
         required=False,
         initial=False,
         help_text=_(
-            "Displays connections between interfaces that are connected "
-            "with one or more cables. These connections are displayed as solid "
-            "lines in the color of the cable."
+            "Displays data and console cables between devices as solid lines "
+            "in the color of the cable. Power cables belong to 'Show Power'."
         ),
     )
     show_logical_connections = forms.BooleanField(
@@ -449,13 +329,13 @@ class IndividualOptionsForm(forms.ModelForm):
         ),
     )
     show_power = forms.BooleanField(
-        label=_("Show Power Feeds"),
+        label=_("Show Power"),
         required=False,
         initial=False,
         help_text=_(
-            "Displays connections between power outlets and power "
-            "ports. These connections are displayed as solid lines in the "
-            "color of the cable. This option depends on 'Show Cables'."
+            "Displays how the devices are powered: the cables to their power "
+            "ports, and the power feeds and panels back to the source. "
+            "Arrows point in the direction of the power flow."
         ),
     )
     draw_default_layout = forms.BooleanField(

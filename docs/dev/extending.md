@@ -21,7 +21,7 @@ class BgpProvider(Provider):
 
 1. Add the class to `PROVIDERS`.
 2. Return its flag from `topology_request_flags()`, and add the matching option to the forms and to `IndividualOptions`.
-3. Give its edge kind a title and style in `nautobot_topology/graph/render.py`. For a new type of node, also add its id prefix, coordinate model, label and details there.
+3. Give its edge kind a title and style in `nautobot_topology/graph/render.py`. For a new type of node, also add it to `NODE_TYPES` in `nautobot_topology/graph/service.py`, and its label and details to the renderer.
 4. Implement `neighbors()` if the "show neighbors" option should follow the layer's links.
 
 ### Permissions

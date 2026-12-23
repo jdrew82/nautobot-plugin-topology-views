@@ -2,65 +2,40 @@
 
 import xml.etree.ElementTree as ET  # noqa: S405
 from pathlib import Path
-from unittest import expectedFailure
 
 from django.contrib.contenttypes.models import ContentType
 from django.templatetags.static import static
 from django.test import override_settings
 from django.urls import reverse
 from nautobot.circuits.models import Circuit
-from nautobot.dcim.models import PowerPanel
+from nautobot.dcim.models import PowerFeed, PowerPanel
 from nautobot.extras.models import Role
+from nautobot.users.models import ObjectPermission
 
 import nautobot_topology
-from nautobot_topology.models import CircuitCoordinate, Coordinate, PowerPanelCoordinate, RoleImage
+from nautobot_topology.models import RoleImage, TopologyView
 from nautobot_topology.tests.base import TopologyTestCase, plugin_settings
 
 
 @override_settings(PLUGINS_CONFIG=plugin_settings(allow_coordinates_saving=True))
-class SaveCoordinatesTest(TopologyTestCase):
+class SavePositionTest(TopologyTestCase):
     """Saving node positions."""
 
     def setUp(self):
-        """Allow the user to change coordinates."""
+        """Allow the user to change saved views."""
         super().setUp()
-        # The endpoint's queryset is Device, so Nautobot also requires permission to change devices.
-        self.add_permissions("nautobot_topology.change_coordinate", "dcim.change_device")
+        self.add_permissions("nautobot_topology.change_topologyview")
 
-    def save(self, node_id):
-        """Save a position in the default group, as the page does after a drag."""
+    def save(self, obj, **data):
+        """Save a position, as the page does after a drag."""
         return self.client.patch(
             "/api/plugins/topology/save-coords/save_coords/",
-            {"node_id": node_id, "x": 10, "y": 20, "group": "default"},
+            {"node_id": f"{obj._meta.label_lower}:{obj.pk}", "x": 10, "y": 20, "view": None, **data},
             content_type="application/json",
         )
 
-    @expectedFailure  # Device ids are only accepted when numeric, but Nautobot uses UUIDs.
-    def test_save_device(self):
-        """A device position is saved."""
-        device = self.demo_device("nyc-dc1-spine-1")
-        self.assertHttpStatus(self.save(str(device.pk)), 200)
-        coordinate = Coordinate.objects.get(device=device, group__name="default")
-        self.assertEqual((coordinate.x, coordinate.y), (10, 20))
-
-    def test_save_power_panel(self):
-        """A prefixed node id saves to the matching model."""
-        panel = PowerPanel.objects.create(location=self.nyc, name="Panel 1")
-        self.assertHttpStatus(self.save(f"p{panel.pk}"), 200)
-        coordinate = PowerPanelCoordinate.objects.get(device=panel, group__name="default")
-        self.assertEqual((coordinate.x, coordinate.y), (10, 20))
-
-    @expectedFailure  # Saving builds a new instance with the old primary key, which Django inserts.
-    def test_save_again(self):
-        """Moving a node that already has a saved position updates it."""
-        panel = PowerPanel.objects.create(location=self.nyc, name="Panel 1")
-        for _ in range(2):
-            self.assertHttpStatus(self.save(f"p{panel.pk}"), 200)
-        self.assertEqual(PowerPanelCoordinate.objects.filter(device=panel).count(), 1)
-
-    @expectedFailure  # lstrip("c") also removes any leading "c" characters of the UUID.
-    def test_save_circuit_with_uuid_starting_with_c(self):
-        """A circuit position is saved whatever the circuit's UUID starts with."""
+    def test_every_node_type(self):
+        """Positions are saved in the default view, whatever the UUID of the object starts with."""
         demo = Circuit.objects.first()
         circuit = Circuit.objects.create(
             pk="cccccccc-0000-4000-8000-000000000001",
@@ -69,15 +44,79 @@ class SaveCoordinatesTest(TopologyTestCase):
             circuit_type=demo.circuit_type,
             status=demo.status,
         )
-        self.save(f"c{circuit.pk}")
-        self.assertTrue(CircuitCoordinate.objects.filter(device=circuit).exists())
+        panel = PowerPanel.objects.create(location=self.nyc, name="Panel 1")
+        feed = PowerFeed.objects.create(power_panel=panel, name="Feed 1", status=demo.status)
+        objects = (self.demo_device("nyc-dc1-spine-1"), circuit, panel, feed)
+        for obj in objects:
+            self.assertHttpStatus(self.save(obj), 200)
+        positions = TopologyView.objects.get(name="default").positions
+        self.assertEqual(positions, {f"{obj._meta.label_lower}:{obj.pk}": [10, 20] for obj in objects})
+
+    def test_save_again(self):
+        """Moving a node again replaces its position and keeps those of other nodes."""
+        moved, other = self.demo_device("nyc-dc1-spine-1"), self.demo_device("nyc-dc1-spine-2")
+        self.save(other)
+        self.save(moved)
+        self.assertHttpStatus(self.save(moved, x=-5.6, y=7), 200)
+        nodes = {node["name"]: node for node in self.get_topology(show_unconnected="on")["nodes"]}
+        self.assertEqual([nodes[moved.name][axis] for axis in "xy"], [-6, 7])
+        self.assertEqual([nodes[other.name][axis] for axis in "xy"], [10, 20])
+
+    def test_save_in_view(self):
+        """A position is saved in the view that is open, and nowhere else."""
+        view = TopologyView.objects.create(name="Layout A")
+        self.assertHttpStatus(self.save(self.demo_device("nyc-dc1-spine-1"), view=str(view.pk)), 200)
+        view.refresh_from_db()
+        self.assertEqual(view.saved_positions, 1)
+        self.assertFalse(TopologyView.objects.filter(name="default").exists())
+
+    def test_invalid_requests(self):
+        """Malformed requests are rejected."""
+        device = self.demo_device("nyc-dc1-spine-1")
+        for data in (
+            {"node_id": None},
+            {"node_id": 5},
+            {"node_id": str(device.pk)},
+            {"node_id": f"extras.role:{device.role_id}"},
+            {"node_id": "dcim.device:5"},
+            {"x": None},
+            {"y": "left"},
+            {"y": "nan"},
+            {"y": "inf"},
+            {"view": "default"},
+            {"view": 5},
+        ):
+            with self.subTest(data=data):
+                self.assertHttpStatus(self.save(device, **data), 400)
+        self.assertFalse(TopologyView.objects.exists())
+
+    def test_object_permissions(self):
+        """Users cannot save positions of hidden devices, or in views that they may not change."""
+        device = self.demo_device("nyc-dc1-spine-1")
+        locked = TopologyView.objects.create(name="Locked")
+        ObjectPermission.objects.filter(object_types__model="topologyview", users=self.user).update(
+            constraints={"name__startswith": "My"}
+        )
+        self.assertHttpStatus(self.save(device, view=str(locked.pk)), 404)
+        self.assertHttpStatus(self.save(device), 404)
+        mine = TopologyView.objects.create(name="My view")
+        self.assertHttpStatus(self.save(device, view=str(mine.pk)), 200)
+        ObjectPermission.objects.filter(object_types__model="device", users=self.user).update(
+            constraints={"location__name": "LAX-DC1"}
+        )
+        self.assertHttpStatus(self.save(device, view=str(mine.pk)), 404)
+        self.assertEqual(set(TopologyView.objects.values_list("name", flat=True)), {"Locked", "My view"})
+
+    def test_permission_required(self):
+        """Users need permission to change saved views."""
+        ObjectPermission.objects.filter(object_types__model="topologyview").delete()
+        self.assertHttpStatus(self.save(self.demo_device("nyc-dc1-spine-1")), 403)
 
     @override_settings(PLUGINS_CONFIG=plugin_settings(allow_coordinates_saving=False))
     def test_saving_disabled(self):
         """Nothing is saved when the app's setting forbids it."""
-        panel = PowerPanel.objects.create(location=self.nyc, name="Panel 1")
-        self.assertHttpStatus(self.save(f"p{panel.pk}"), 500)
-        self.assertFalse(PowerPanelCoordinate.objects.exists())
+        self.assertHttpStatus(self.save(self.demo_device("nyc-dc1-spine-1")), 403)
+        self.assertFalse(TopologyView.objects.exists())
 
 
 # The export reads icons from STATIC_ROOT, which is empty until collectstatic runs.
@@ -111,12 +150,33 @@ class RoleImageTest(TopologyTestCase):
         self.add_permissions("nautobot_topology.add_roleimage", "nautobot_topology.change_roleimage")
         self.image = static("nautobot_topology/img/router.svg")
 
-    @expectedFailure  # Role ids are only accepted when numeric, but Nautobot uses UUIDs.
     def test_save_role_image(self):
         """An icon chosen for a device role is stored."""
         role = Role.objects.get(name="Spine")
         self.client.post(self.url, {str(role.pk): self.image}, content_type="application/json")
         self.assertTrue(RoleImage.objects.filter(object_id=role.pk).exists())
+
+    @override_settings(STATIC_ROOT=str(Path(nautobot_topology.__file__).parent / "static"))
+    def test_saved_images_are_used(self):
+        """Saved icons appear on the topology and on the page where they are chosen."""
+        role = Role.objects.get(name="Spine")
+        circuit_ct = ContentType.objects.get_for_model(Circuit)
+        images = {str(role.pk): self.image, f"ct{circuit_ct.pk}": self.image}
+        self.assertHttpStatus(self.client.post(self.url, images, content_type="application/json"), 200)
+        graph = self.get_topology(show_unconnected="on", show_circuit="on")
+        nodes = {node["name"]: node["image"] for node in graph["nodes"]}
+        self.assertEqual(nodes["nyc-dc1-spine-1"], self.image)
+        self.assertEqual(nodes["WAN-NYC-LAX-1"], self.image)
+        self.assertNotEqual(nodes["nyc-dc1-leaf-1"], self.image)
+        self.add_permissions("nautobot_topology.view_roleimage")
+        self.assertHttpStatus(self.client.get(reverse("plugins:nautobot_topology:images")), 200)
+
+    def test_unknown_role(self):
+        """Ids that are not a role are rejected."""
+        for key in ("5", "00000000-0000-4000-8000-000000000001"):
+            with self.subTest(key=key):
+                response = self.client.post(self.url, {key: self.image}, content_type="application/json")
+                self.assertHttpStatus(response, 400)
 
     def test_save_content_type_image(self):
         """An icon chosen for a non-device object type is stored."""

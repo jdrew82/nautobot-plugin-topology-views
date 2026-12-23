@@ -5,16 +5,17 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.db import models
+from django.http import QueryDict
 from django.urls import reverse
-from nautobot.apps.models import BaseModel
-from nautobot.circuits.models import Circuit
-from nautobot.dcim.models import Device, PowerFeed, PowerPanel
+from nautobot.apps.models import BaseModel, PrimaryModel, extras_features
 
 from nautobot_topology.utils import (
     CONF_IMAGE_DIR,
     IMAGE_DIR,
     find_image_url,
+    get_model_role,
     image_static_url,
 )
 
@@ -37,29 +38,14 @@ class RoleImage(BaseModel):
     object_id = models.UUIDField(null=True, blank=True)
     model_role = GenericForeignKey(ct_field="content_type", fk_field="object_id")
 
-    # __model_role: Optional[ModelRole] = None
-
-    # @property
-    # def model_role(self) -> ModelRole:
-    #     if self.__model_role:
-    #         return self.__model_role
-
-    #     model_class = self.content_type.model_class()
-
-    #     if not model_class:
-    #         raise ValueError(f"Invalid content type: {self.content_type}")
-
-    #     if model_class == Role:
-    #         device_role: Role = Role.objects.get(pk=self.object_id)
-    #         self.__model_role = ModelRole(name=device_role.name)
-    #         return self.__model_role
-
-    #     self.__model_role = get_model_role(model_class)
-    #     return self.__model_role
-
     def __str__(self):
         """Return role and image path for display."""
-        return f"{self.model_role} - {self.image}"
+        return f"{self.role_name} - {self.image}"
+
+    @property
+    def role_name(self):
+        """Return the name of the role, or of the object type if the image is not for a role."""
+        return self.model_role.name if self.object_id else get_model_role(self.content_type.model_class()).name
 
     def get_image(self) -> Path:
         """Return the absolute filesystem path to the icon image.
@@ -70,7 +56,7 @@ class RoleImage(BaseModel):
         path = Path(settings.STATIC_ROOT) / self.image
 
         if not path.exists():
-            raise ValueError(f"{self.model_role} path '{path}' does not exists")
+            raise ValueError(f"{self.role_name} path '{path}' does not exists")
 
         return path
 
@@ -81,7 +67,7 @@ class RoleImage(BaseModel):
         then tries ``role-unknown``. Fallback is
         ``STATIC_ROOT/nautobot_topology/img/role-unknown.png``.
         """
-        if url := find_image_url(self.model_role.name, image_dir):
+        if url := find_image_url(self.role_name, image_dir):
             return url
 
         # fallback to default role unknown image
@@ -97,22 +83,32 @@ class RoleImage(BaseModel):
         return image_static_url(path)
 
 
-class CoordinateGroup(BaseModel):
-    """Group topology canvases so the same devices can appear in multiple layouts.
+DEFAULT_VIEW_NAME = "default"
 
-    A coordinate group identifies one visualization; multiple groups allow
-    different layouts with the same device set.
+
+@extras_features("custom_links", "custom_validators", "export_templates", "graphql", "webhooks")
+class TopologyView(PrimaryModel):  # pylint: disable=too-many-ancestors
+    """A saved topology: which devices and layers it shows, and where its nodes are placed.
+
+    The view named "default" holds the positions of topologies that are opened without a view.
     """
 
-    name = models.CharField(
-        max_length=100,
-        unique=True,
+    name = models.CharField(max_length=100, unique=True)
+    description = models.CharField(max_length=255, blank=True)
+    query = models.TextField(
+        "Filters and layers",
+        blank=True,
+        help_text="The part after the question mark in the address of the topology page, "
+        "for example: location=NYC-DC1&show_cables=on",
+    )
+    positions = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text='Position of each node, for example: {"dcim.device:<UUID>": [120, -40]}',
     )
 
-    description = models.CharField(
-        max_length=255,
-        blank=True,
-    )
+    # Parameters that do not describe what a view shows.
+    NON_VIEW_PARAMETERS = frozenset(("draw_init", "view"))
 
     class Meta:
         """Model metadata."""
@@ -120,195 +116,38 @@ class CoordinateGroup(BaseModel):
         ordering = ["name"]
 
     def __str__(self):
-        """Return the group name."""
+        """Return the name of the view."""
         return self.name
 
-    def get_absolute_url(self, api=False):
-        """Return the UI or API URL for this coordinate group."""
-        if api:
-            return super().get_absolute_url(api=True)
-        return reverse("plugins:nautobot_topology:coordinategroup", args=[self.pk])
+    @classmethod
+    def clean_query(cls, value):
+        """Return the relevant parameters of a query string or of a whole topology page address."""
+        parameters = QueryDict(value.strip().rpartition("?")[2], mutable=True)
+        for name, values in list(parameters.lists()):
+            if name in cls.NON_VIEW_PARAMETERS or not any(values):
+                del parameters[name]
+        return parameters.urlencode()
 
-
-def _resolve_default_coordinate_group_pk():
-    """Return primary key of the 'default' CoordinateGroup, creating it if needed."""
-    try:
-        existing = CoordinateGroup.objects.filter(name="default").first()
-        if existing:
-            return existing.pk
-        group = CoordinateGroup.objects.create(
-            name="default",
-            description="Automatically generated default group. If you delete "
-            "this group, all default coordinates are gone for good but "
-            "the group itself will be re-created.",
+    def clean(self):
+        """Normalize the query and check the format of the positions."""
+        super().clean()
+        self.query = self.clean_query(self.query)
+        # Compare types exactly, because True and False are integers too.
+        valid = isinstance(self.positions, dict) and all(
+            isinstance(position, list) and [type(value) for value in position] == [int, int]
+            for position in self.positions.values()
         )
-        return group.pk
-    except Exception:  # pylint: disable=broad-exception-caught
-        return False
+        if not valid:
+            raise ValidationError({"positions": "Enter an object that maps node ids to [x, y] pairs of integers."})
 
+    @property
+    def saved_positions(self):
+        """Return the number of nodes that have a saved position."""
+        return len(self.positions)
 
-class Coordinate(BaseModel):
-    """Store device position on a topology canvas within a coordinate group.
-
-    Each device may appear in multiple groups; ``device`` and ``group`` together
-    must be unique.
-    """
-
-    device = models.ForeignKey(Device, on_delete=models.CASCADE)
-    group = models.ForeignKey(CoordinateGroup, on_delete=models.CASCADE)
-
-    x = models.IntegerField(
-        help_text="X-coordinate of the device (horizontal) on the canvas. "
-        "Smaller values correspond to a position further to the left on the monitor.",
-    )
-    y = models.IntegerField(
-        help_text="Y-coordinate of the device (vertical) on the canvas. "
-        "Smaller values correspond to a position further up on the monitor.",
-    )
-
-    @staticmethod
-    def get_or_create_default_group(_group_id=None):
-        """Ensure the shared 'default' coordinate group exists; return its pk or False."""
-        return _resolve_default_coordinate_group_pk()
-
-    class Meta:
-        """Model metadata."""
-
-        ordering = ["group", "device"]
-        unique_together = ("device", "group")
-
-    def __str__(self):
-        """Return x and y as a semicolon-separated pair."""
-        return f"{self.x};{self.y}"
-
-    def get_absolute_url(self, api=False):
-        """Return the UI or API URL for this coordinate."""
-        if api:
-            return super().get_absolute_url(api=True)
-        return reverse("plugins:nautobot_topology:coordinate", args=[self.pk])
-
-
-class CircuitCoordinate(BaseModel):
-    """Store circuit position on a topology canvas within a coordinate group.
-
-    Each circuit may appear in multiple groups; ``device`` and ``group`` together
-    must be unique.
-    """
-
-    device = models.ForeignKey(Circuit, on_delete=models.CASCADE)
-    group = models.ForeignKey(CoordinateGroup, on_delete=models.CASCADE)
-
-    x = models.IntegerField(
-        help_text="X-coordinate of the device (horizontal) on the canvas. "
-        "Smaller values correspond to a position further to the left on the monitor.",
-    )
-    y = models.IntegerField(
-        help_text="Y-coordinate of the device (vertical) on the canvas. "
-        "Smaller values correspond to a position further up on the monitor.",
-    )
-
-    @staticmethod
-    def get_or_create_default_group(_group_id=None):
-        """Ensure the shared 'default' coordinate group exists; return its pk or False."""
-        return _resolve_default_coordinate_group_pk()
-
-    class Meta:
-        """Model metadata."""
-
-        ordering = ["group", "device"]
-        unique_together = ("device", "group")
-
-    def __str__(self):
-        """Return x and y as a semicolon-separated pair."""
-        return f"{self.x};{self.y}"
-
-    def get_absolute_url(self, api=False):
-        """Return the UI or API URL for this circuit coordinate."""
-        if api:
-            return super().get_absolute_url(api=True)
-        return reverse("plugins:nautobot_topology:circuitcoordinate", args=[self.pk])
-
-
-class PowerPanelCoordinate(BaseModel):
-    """Store power panel position on a topology canvas within a coordinate group.
-
-    Each panel may appear in multiple groups; ``device`` and ``group`` together
-    must be unique.
-    """
-
-    device = models.ForeignKey(PowerPanel, on_delete=models.CASCADE)
-    group = models.ForeignKey(CoordinateGroup, on_delete=models.CASCADE)
-
-    x = models.IntegerField(
-        help_text="X-coordinate of the device (horizontal) on the canvas. "
-        "Smaller values correspond to a position further to the left on the monitor.",
-    )
-    y = models.IntegerField(
-        help_text="Y-coordinate of the device (vertical) on the canvas. "
-        "Smaller values correspond to a position further up on the monitor.",
-    )
-
-    @staticmethod
-    def get_or_create_default_group(_group_id=None):
-        """Ensure the shared 'default' coordinate group exists; return its pk or False."""
-        return _resolve_default_coordinate_group_pk()
-
-    class Meta:
-        """Model metadata."""
-
-        ordering = ["group", "device"]
-        unique_together = ("device", "group")
-
-    def __str__(self):
-        """Return x and y as a semicolon-separated pair."""
-        return f"{self.x};{self.y}"
-
-    def get_absolute_url(self, api=False):
-        """Return the UI or API URL for this power panel coordinate."""
-        if api:
-            return super().get_absolute_url(api=True)
-        return reverse("plugins:nautobot_topology:powerpanelcoordinate", args=[self.pk])
-
-
-class PowerFeedCoordinate(BaseModel):
-    """Store power feed position on a topology canvas within a coordinate group.
-
-    Each feed may appear in multiple groups; ``device`` and ``group`` together
-    must be unique.
-    """
-
-    device = models.ForeignKey(PowerFeed, on_delete=models.CASCADE)
-    group = models.ForeignKey(CoordinateGroup, on_delete=models.CASCADE)
-
-    x = models.IntegerField(
-        help_text="X-coordinate of the device (horizontal) on the canvas. "
-        "Smaller values correspond to a position further to the left on the monitor.",
-    )
-    y = models.IntegerField(
-        help_text="Y-coordinate of the device (vertical) on the canvas. "
-        "Smaller values correspond to a position further up on the monitor.",
-    )
-
-    @staticmethod
-    def get_or_create_default_group(_group_id=None):
-        """Ensure the shared 'default' coordinate group exists; return its pk or False."""
-        return _resolve_default_coordinate_group_pk()
-
-    class Meta:
-        """Model metadata."""
-
-        ordering = ["group", "device"]
-        unique_together = ("device", "group")
-
-    def __str__(self):
-        """Return x and y as a semicolon-separated pair."""
-        return f"{self.x};{self.y}"
-
-    def get_absolute_url(self, api=False):
-        """Return the UI or API URL for this power feed coordinate."""
-        if api:
-            return super().get_absolute_url(api=True)
-        return reverse("plugins:nautobot_topology:powerfeedcoordinate", args=[self.pk])
+    def get_topology_url(self):
+        """Return the address that opens the view on the topology page."""
+        return f"{reverse('plugins:nautobot_topology:home')}?view={self.pk}"
 
 
 INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS = (

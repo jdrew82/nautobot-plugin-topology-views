@@ -8,6 +8,6 @@
 """
 
 from nautobot_topology.graph.render import render_graph
-from nautobot_topology.graph.service import build_graph
+from nautobot_topology.graph.service import build_graph, node_id, parse_node_id
 
-__all__ = ("build_graph", "render_graph")
+__all__ = ("build_graph", "node_id", "parse_node_id", "render_graph")

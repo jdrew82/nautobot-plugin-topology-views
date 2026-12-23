@@ -42,6 +42,12 @@
       </button>
     </div>
     {% endif %}
+    {% if save_as_view_url and perms.nautobot_topology.add_topologyview %}
+    <a class="btn btn-sm btn-primary" href="{{ save_as_view_url }}">
+      <i class="mdi mdi-content-save"></i>
+      Save as View
+    </a>
+    {% endif %}
     <a id="btnDownloadXml" class="btn btn-sm btn-info" href="#">
       <i class="mdi mdi-download"></i>
       Download XML

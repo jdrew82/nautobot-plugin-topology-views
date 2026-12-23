@@ -1,6 +1,6 @@
 """Navigation menu definitions for nautobot_topology."""
 
-from nautobot.core.apps import NavMenuAddButton, NavMenuGroup, NavMenuImportButton, NavMenuItem, NavMenuTab
+from nautobot.core.apps import NavMenuAddButton, NavMenuGroup, NavMenuItem, NavMenuTab
 
 menu_items = (
     NavMenuTab(
@@ -16,86 +16,16 @@ menu_items = (
                         name="Topology",
                         permissions=["dcim.view_location", "dcim.view_device"],
                     ),
-                ),
-            ),
-            NavMenuGroup(
-                name="COORDINATES",
-                weight=200,
-                items=(
                     NavMenuItem(
-                        link="plugins:nautobot_topology:coordinategroup_list",
-                        name="Coordinate Groups",
+                        link="plugins:nautobot_topology:topologyview_list",
+                        name="Saved Views",
                         buttons=(
                             NavMenuAddButton(
-                                link="plugins:nautobot_topology:coordinategroup_add",
-                                permissions=["nautobot_topology.add_coordinategroup"],
-                            ),
-                            NavMenuImportButton(
-                                link="plugins:nautobot_topology:coordinategroup_import",
-                                permissions=["nautobot_topology.add_coordinategroup"],
+                                link="plugins:nautobot_topology:topologyview_add",
+                                permissions=["nautobot_topology.add_topologyview"],
                             ),
                         ),
-                        permissions=["nautobot_topology.view_coordinategroup"],
-                    ),
-                    NavMenuItem(
-                        link="plugins:nautobot_topology:coordinate_list",
-                        name="Device Coordinates",
-                        buttons=(
-                            NavMenuAddButton(
-                                link="plugins:nautobot_topology:coordinate_add",
-                                permissions=["nautobot_topology.add_coordinate"],
-                            ),
-                            NavMenuImportButton(
-                                link="plugins:nautobot_topology:coordinate_import",
-                                permissions=["nautobot_topology.add_coordinate"],
-                            ),
-                        ),
-                        permissions=["nautobot_topology.view_coordinate"],
-                    ),
-                    NavMenuItem(
-                        link="plugins:nautobot_topology:powerfeedcoordinate_list",
-                        name="Power Feed Coordinates",
-                        buttons=(
-                            NavMenuAddButton(
-                                link="plugins:nautobot_topology:powerfeedcoordinate_add",
-                                permissions=["nautobot_topology.add_coordinate"],
-                            ),
-                            NavMenuImportButton(
-                                link="plugins:nautobot_topology:powerfeedcoordinate_import",
-                                permissions=["nautobot_topology.add_coordinate"],
-                            ),
-                        ),
-                        permissions=["nautobot_topology.view_coordinate"],
-                    ),
-                    NavMenuItem(
-                        link="plugins:nautobot_topology:powerpanelcoordinate_list",
-                        name="Power Panel Coordinates",
-                        buttons=(
-                            NavMenuAddButton(
-                                link="plugins:nautobot_topology:powerpanelcoordinate_add",
-                                permissions=["nautobot_topology.add_coordinate"],
-                            ),
-                            NavMenuImportButton(
-                                link="plugins:nautobot_topology:powerpanelcoordinate_import",
-                                permissions=["nautobot_topology.add_coordinate"],
-                            ),
-                        ),
-                        permissions=["nautobot_topology.view_coordinate"],
-                    ),
-                    NavMenuItem(
-                        link="plugins:nautobot_topology:circuitcoordinate_list",
-                        name="Circuit Coordinates",
-                        buttons=(
-                            NavMenuAddButton(
-                                link="plugins:nautobot_topology:circuitcoordinate_add",
-                                permissions=["nautobot_topology.add_coordinate"],
-                            ),
-                            NavMenuImportButton(
-                                link="plugins:nautobot_topology:circuitcoordinate_import",
-                                permissions=["nautobot_topology.add_coordinate"],
-                            ),
-                        ),
-                        permissions=["nautobot_topology.view_coordinate"],
+                        permissions=["nautobot_topology.view_topologyview"],
                     ),
                 ),
             ),
@@ -106,7 +36,12 @@ menu_items = (
                     NavMenuItem(
                         link="plugins:nautobot_topology:images",
                         name="Images",
-                        permissions=["dcim.view_location", "dcim.view_devicerole"],
+                        permissions=[
+                            "dcim.view_location",
+                            "nautobot_topology.view_roleimage",
+                            "nautobot_topology.add_roleimage",
+                            "nautobot_topology.change_roleimage",
+                        ],
                     ),
                     NavMenuItem(
                         link="plugins:nautobot_topology:individualoptions",

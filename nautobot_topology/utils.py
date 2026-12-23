@@ -242,8 +242,6 @@ def topology_request_flags(request):
         show_cables,
         show_neighbors,
     ) = get_query_settings(request)
-    qs = _request_query_dict(request)
-    group_id = "default" if "group" not in qs else qs["group"]
     return {
         "show_unconnected": show_unconnected,
         "save_coords": save_coords,
@@ -253,7 +251,6 @@ def topology_request_flags(request):
         "show_single_cable_logical_conns": show_single_cable_logical_conns,
         "show_neighbors": show_neighbors,
         "show_power": show_power,
-        "group_id": group_id,
     }
 
 
@@ -329,7 +326,9 @@ def export_data_to_xml(data: dict):  # pylint: disable=too-many-branches,too-man
         mxcell.setAttribute("id", "edge_" + str(edge["id"]))
         mxcell.setAttribute(
             "style",
-            "rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=none;endFill=0;strokeColor="
+            "rounded=0;orthogonalLoop=1;jettySize=auto;html=1;"
+            + ("endArrow=block;endFill=1;" if "arrows" in edge else "endArrow=none;endFill=0;")
+            + "strokeColor="
             + edge["color"]
             + ";"
             + dashes,

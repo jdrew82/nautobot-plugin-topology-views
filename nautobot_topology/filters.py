@@ -2,7 +2,6 @@
 
 import django_filters
 from django.db.models import Q
-from nautobot.circuits.models import Circuit
 from nautobot.core.filters import (
     MultiValueCharFilter,
     MultiValueMACAddressFilter,
@@ -16,21 +15,13 @@ from nautobot.dcim.models import (
     Location,
     Manufacturer,
     Platform,
-    PowerFeed,
-    PowerPanel,
     Rack,
 )
 from nautobot.extras.filters import NautobotFilterSet
 from nautobot.extras.models import Role
 from nautobot.tenancy.filter_mixins import TenancyModelFilterSetMixin
 
-from nautobot_topology.models import (
-    CircuitCoordinate,
-    Coordinate,
-    CoordinateGroup,
-    PowerFeedCoordinate,
-    PowerPanelCoordinate,
-)
+from nautobot_topology.models import TopologyView
 
 
 class DeviceFilterSet(NautobotFilterSet, TenancyModelFilterSetMixin):  # pylint: disable=too-many-ancestors
@@ -56,6 +47,12 @@ class DeviceFilterSet(NautobotFilterSet, TenancyModelFilterSetMixin):  # pylint:
     platform_id = django_filters.ModelMultipleChoiceFilter(
         queryset=Platform.objects.all(),
         label="Platform (ID)",
+    )
+    location = TreeNodeMultipleChoiceFilter(
+        prefers_id=True,
+        queryset=Location.objects.all(),
+        to_field_name="name",
+        label="Location (name or ID)",
     )
     location_id = TreeNodeMultipleChoiceFilter(
         queryset=Location.objects.all(),
@@ -154,97 +151,13 @@ class DeviceFilterSet(NautobotFilterSet, TenancyModelFilterSetMixin):  # pylint:
         return queryset.exclude(virtual_chassis__isnull=value)
 
 
-class CircuitCoordinateFilterSet(NautobotFilterSet):
-    """FilterSet for CircuitCoordinate objects."""
+class TopologyViewFilterSet(NautobotFilterSet):
+    """FilterSet for TopologyView objects."""
 
-    q = SearchFilter(
-        filter_predicates={
-            "group__name": "icontains",
-            "device__name": "icontains",
-        }
-    )
-    group = django_filters.ModelMultipleChoiceFilter(
-        queryset=CoordinateGroup.objects.all(),
-    )
-
-    device = django_filters.ModelMultipleChoiceFilter(
-        queryset=Circuit.objects.all(),
-    )
+    q = SearchFilter(filter_predicates={"name": "icontains", "description": "icontains"})
 
     class Meta:
         """FilterSet configuration."""
 
-        model = CircuitCoordinate
-        fields = "__all__"
-
-
-class PowerPanelCoordinateFilterSet(NautobotFilterSet):
-    """FilterSet for PowerPanelCoordinate objects."""
-
-    q = SearchFilter(
-        filter_predicates={
-            "group__name": "icontains",
-            "device__name": "icontains",
-        }
-    )
-    group = django_filters.ModelMultipleChoiceFilter(
-        queryset=CoordinateGroup.objects.all(),
-    )
-
-    device = django_filters.ModelMultipleChoiceFilter(
-        queryset=PowerPanel.objects.all(),
-    )
-
-    class Meta:
-        """FilterSet configuration."""
-
-        model = PowerPanelCoordinate
-        fields = "__all__"
-
-
-class PowerFeedCoordinateFilterSet(NautobotFilterSet):
-    """FilterSet for PowerFeedCoordinate objects."""
-
-    q = SearchFilter(
-        filter_predicates={
-            "group__name": "icontains",
-            "device__name": "icontains",
-        }
-    )
-    group = django_filters.ModelMultipleChoiceFilter(
-        queryset=CoordinateGroup.objects.all(),
-    )
-
-    device = django_filters.ModelMultipleChoiceFilter(
-        queryset=PowerFeed.objects.all(),
-    )
-
-    class Meta:
-        """FilterSet configuration."""
-
-        model = PowerFeedCoordinate
-        fields = "__all__"
-
-
-class CoordinateFilterSet(NautobotFilterSet):
-    """FilterSet for Coordinate objects."""
-
-    q = SearchFilter(
-        filter_predicates={
-            "group__name": "icontains",
-            "device__name": "icontains",
-        }
-    )
-    group = django_filters.ModelMultipleChoiceFilter(
-        queryset=CoordinateGroup.objects.all(),
-    )
-
-    device = django_filters.ModelMultipleChoiceFilter(
-        queryset=Device.objects.all(),
-    )
-
-    class Meta:
-        """FilterSet configuration."""
-
-        model = Coordinate
-        fields = "__all__"
+        model = TopologyView
+        exclude = ["positions"]

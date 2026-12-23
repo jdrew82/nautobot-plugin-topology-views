@@ -79,26 +79,12 @@ const coordSaveCheckbox = document.querySelector('#id_save_coords')
         Promise.allSettled(
             Object.entries(graph.getPositions(params.nodes)).map(
                 async ([nodeId, nodePosition]) => {
-                    if(!isNaN(parseInt(nodeId))) { 
-                        nodeKey = parseInt(nodeId);
-                    }
-                    else {
-                        nodeKey = nodeId;
-                    }
-
-                    try {
-                        window.nodes.update({id: nodeKey, physics: false, x: nodePosition.x, y: nodePosition.y});
-                    }
-                    catch (e) {
-                        console.log([
-                            'Error while executing window.nodes.update()', 
-                            'nodeId: ' + nodeId, 
-                            'nodeKey: ' + nodeKey, 
-                            'x: ' + nodePosition.x, 
-                            'y: ' + nodePosition.y
-                        ]);
-                        console.log(e);
-                    }
+                    window.nodes.update({
+                        id: nodeId,
+                        physics: false,
+                        x: nodePosition.x,
+                        y: nodePosition.y
+                    })
                     const res = await fetch(
                         '/' + basePath + 'api/plugins/topology/save-coords/save_coords/',
                         {
@@ -112,10 +98,12 @@ const coordSaveCheckbox = document.querySelector('#id_save_coords')
                                 node_id: nodeId,
                                 x: nodePosition.x,
                                 y: nodePosition.y,
-                                group: topologyData.group
+                                view: topologyData.view
                             })
                         }
                     )
+                    if (!res.ok)
+                        console.error(`Could not save ${nodeId}:`, await res.text())
                 }
             )
         )

@@ -23,7 +23,7 @@ class NautobotTopologyConfig(NautobotAppConfig):
         "always_save_coordinates": False,
     }
     caching_config = {}
-    searchable_models = ["coordinate", "coordinategroup"]
+    searchable_models = ["topologyview"]
 
 
 config = NautobotTopologyConfig  # pylint:disable=invalid-name

@@ -14,7 +14,7 @@ from nautobot.extras.models import Status
 from nautobot.users.models import ObjectPermission
 
 import nautobot_topology
-from nautobot_topology.models import Coordinate, CoordinateGroup, IndividualOptions
+from nautobot_topology.models import IndividualOptions, TopologyView
 from nautobot_topology.tests.base import TopologyTestCase, connect
 
 
@@ -82,6 +82,11 @@ class NodeTest(TopologyTestCase):
         """A filter that matches no devices gives no graph."""
         self.assertIsNone(self.get_topology(name="does-not-exist", show_cables="on"))
 
+    def test_location_by_name(self):
+        """Locations can be given by name, as in Nautobot's own device list."""
+        graph = self.get_topology(location="NYC-DC1", show_unconnected="on")
+        self.assertEqual(len(graph["nodes"]), 8)
+
     def test_show_unconnected(self):
         """Unconnected devices are drawn on request, limited to the filter."""
         graph = self.get_topology(location=self.nyc.pk, show_unconnected="on")
@@ -97,23 +102,27 @@ class NodeTest(TopologyTestCase):
         graph = self.get_topology(name=device.name, show_unconnected="on")
         self.assertEqual(len(graph["nodes"]), 1)
         node = graph["nodes"][0]
-        self.assertEqual(node["id"], str(device.pk))
+        self.assertEqual(node["id"], f"dcim.device:{device.pk}")
         self.assertEqual(node["href"], device.get_absolute_url())
         self.assertEqual(node["color.border"].lower(), "#2196f3")
         self.assertTrue(node["image"].endswith("nautobot_topology/img/spine.svg"), node["image"])
         for detail in ("Nexus 9504", "Spine", "NYC-DC1", str(device.primary_ip.address)):
             self.assertIn(detail, node["title"])
 
-    def test_saved_coordinates(self):
+    def test_saved_positions(self):
         """A saved position is used and pins the node; other nodes stay free."""
-        group = CoordinateGroup.objects.create(name="Layout A")
         device = self.demo_device("nyc-dc1-spine-1")
-        Coordinate.objects.create(device=device, group=group, x=120, y=-40)
-        graph = self.get_topology(location=self.nyc.pk, show_unconnected="on", group=group.pk)
-        nodes = {node["name"]: node for node in graph["nodes"]}
-        pinned = nodes.pop(device.name)
-        self.assertEqual((pinned["x"], pinned["y"], pinned["physics"]), (120, -40, False))
-        self.assertTrue(all(node["physics"] for node in nodes.values()))
+        node = f"dcim.device:{device.pk}"
+        TopologyView.objects.create(name="default", positions={node: [1, 2]})
+        view = TopologyView.objects.create(name="Layout A", positions={node: [120, -40]})
+        self.add_permissions("nautobot_topology.view_topologyview")
+        for params, position in (({}, (1, 2)), ({"view": view.pk}, (120, -40))):
+            with self.subTest(params=params):
+                graph = self.get_topology(location=self.nyc.pk, show_unconnected="on", **params)
+                nodes = {node["name"]: node for node in graph["nodes"]}
+                pinned = nodes.pop(device.name)
+                self.assertEqual((pinned["x"], pinned["y"], pinned["physics"]), (*position, False))
+                self.assertTrue(all(node["physics"] for node in nodes.values()))
 
 
 class OtherLayersTest(TopologyTestCase):
@@ -145,17 +154,17 @@ class OtherLayersTest(TopologyTestCase):
         graph = self.get_topology(location=self.nyc.pk, show_circuit="on")
         self.assertEqual(self.edge_pairs(graph), [("WAN-NYC-LAX-1", "nyc-dc1-border-1")])
         self.assertTrue(graph["edges"][0]["dashes"])
-        self.assertIn(f"c{circuit.pk}", [node["id"] for node in graph["nodes"]])
+        self.assertIn(f"circuits.circuit:{circuit.pk}", [node["id"] for node in graph["nodes"]])
 
     def test_power(self):
-        """A power feed cabled to a device is drawn with its panel."""
+        """A power feed is drawn between its panel and the device that it is cabled to."""
         active = Status.objects.get(name="Active")
         device = self.demo_device("nyc-dc1-spine-1")
         panel = PowerPanel.objects.create(location=self.nyc, name="Panel 1")
         feed = PowerFeed.objects.create(power_panel=panel, name="Feed 1", status=active)
         connect(feed, PowerPort.objects.create(device=device, name="PSU1"))
         graph = self.get_topology(location=self.nyc.pk, show_power="on")
-        self.assertEqual(self.edge_pairs(graph), [("Feed 1", "Panel 1")])
+        self.assertEqual(self.edge_pairs(graph), [("Feed 1", "Panel 1"), ("Feed 1", "nyc-dc1-spine-1")])
 
 
 class TopologyPageTest(TopologyTestCase):

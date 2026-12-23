@@ -1,7 +1,7 @@
 """Custom template tags for nautobot_topology."""
 
 from django import template
-from django.urls import NoReverseMatch, reverse
+from django.urls import reverse
 
 from nautobot_topology.utils import get_selected_values
 
@@ -36,14 +36,9 @@ def applied_filters(context, _model, form, query_params):
             }
         )
 
-    # Nautobot 3 replaced Saved Filters with Saved Views (extras:savedview_*). Creating a view
-    # requires POST from the list-view modal, so we only link to management UI here.
     saved_views_link = None
-    if user.has_perm("extras.view_savedview") and "saved_view" not in context["request"].GET:
-        try:
-            saved_views_link = reverse("extras:savedview_list")
-        except NoReverseMatch:
-            saved_views_link = None
+    if user.has_perm("nautobot_topology.view_topologyview"):
+        saved_views_link = reverse("plugins:nautobot_topology:topologyview_list")
 
     return {
         "applied_filters": active_filters,

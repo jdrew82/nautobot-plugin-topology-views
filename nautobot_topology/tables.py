@@ -1,86 +1,30 @@
 """Table definitions for nautobot_topology."""
 
 import django_tables2 as tables
-from nautobot.apps.tables import BaseTable
+from nautobot.apps.tables import BaseTable, ButtonsColumn, TagColumn, ToggleColumn
 
-from nautobot_topology.models import (
-    CircuitCoordinate,
-    Coordinate,
-    CoordinateGroup,
-    PowerFeedCoordinate,
-    PowerPanelCoordinate,
-)
+from nautobot_topology.models import TopologyView
 
 
-class CoordinateGroupTable(BaseTable):
-    """Table for displaying CoordinateGroup objects."""
+class TopologyViewTable(BaseTable):
+    """Table for displaying TopologyView objects."""
 
+    pk = ToggleColumn()
     name = tables.Column(linkify=True)
-    devices = tables.Column()
+    topology = tables.Column(
+        accessor="pk", linkify=lambda record: record.get_topology_url(), orderable=False, verbose_name="Topology"
+    )
+    saved_positions = tables.Column(orderable=False)
+    tags = TagColumn()
+    actions = ButtonsColumn(TopologyView)
 
     class Meta(BaseTable.Meta):  # pylint: disable=too-few-public-methods
         """Table configuration."""
 
-        model = CoordinateGroup
-        fields = ("pk", "id", "name", "description", "devices")
-        default_columns = ("name", "description", "devices")
+        model = TopologyView
+        fields = ("pk", "name", "topology", "description", "query", "saved_positions", "tags", "actions")
+        default_columns = ("pk", "name", "topology", "description", "saved_positions", "actions")
 
-
-class CircuitCoordinateTable(BaseTable):
-    """Table for displaying CircuitCoordinate objects."""
-
-    group = tables.Column(linkify=True)
-
-    device = tables.Column(linkify=True)
-
-    class Meta(BaseTable.Meta):  # pylint: disable=too-few-public-methods
-        """Table configuration."""
-
-        model = CircuitCoordinate
-        fields = ("pk", "id", "group", "device", "x", "y")
-        default_columns = ("id", "group", "device", "x", "y")
-
-
-class PowerPanelCoordinateTable(BaseTable):
-    """Table for displaying PowerPanelCoordinate objects."""
-
-    group = tables.Column(linkify=True)
-
-    device = tables.Column(linkify=True)
-
-    class Meta(BaseTable.Meta):  # pylint: disable=too-few-public-methods
-        """Table configuration."""
-
-        model = PowerPanelCoordinate
-        fields = ("pk", "id", "group", "device", "x", "y")
-        default_columns = ("id", "group", "device", "x", "y")
-
-
-class PowerFeedCoordinateTable(BaseTable):
-    """Table for displaying PowerFeedCoordinate objects."""
-
-    group = tables.Column(linkify=True)
-
-    device = tables.Column(linkify=True)
-
-    class Meta(BaseTable.Meta):  # pylint: disable=too-few-public-methods
-        """Table configuration."""
-
-        model = PowerFeedCoordinate
-        fields = ("pk", "id", "group", "device", "x", "y")
-        default_columns = ("id", "group", "device", "x", "y")
-
-
-class CoordinateTable(BaseTable):
-    """Table for displaying Coordinate objects."""
-
-    group = tables.Column(linkify=True)
-
-    device = tables.Column(linkify=True)
-
-    class Meta(BaseTable.Meta):  # pylint: disable=too-few-public-methods
-        """Table configuration."""
-
-        model = Coordinate
-        fields = ("pk", "id", "group", "device", "x", "y")
-        default_columns = ("id", "group", "device", "x", "y")
+    def render_topology(self):
+        """Return the text of the link that opens the view."""
+        return "Open"
