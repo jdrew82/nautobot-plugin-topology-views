@@ -27,10 +27,21 @@ from nautobot.extras.forms.base import NautobotFilterForm
 from nautobot.extras.models import Role, Status
 from nautobot.tenancy.forms import TenancyFilterForm
 
+from nautobot_topology.graph.optional import HAS_BGP_MODELS
 from nautobot_topology.models import INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS, IndividualOptions, TopologyView
 
 
-class DeviceFilterForm(TenancyFilterForm, NautobotFilterForm):  # pylint: disable=too-many-ancestors
+class OptionalLayersMixin:  # pylint: disable=too-few-public-methods
+    """Leaves out the options of layers whose app is not installed."""
+
+    def __init__(self, *args, **kwargs):
+        """Remove the fields."""
+        super().__init__(*args, **kwargs)
+        if not HAS_BGP_MODELS:
+            self.fields.pop("show_bgp", None)
+
+
+class DeviceFilterForm(OptionalLayersMixin, TenancyFilterForm, NautobotFilterForm):  # pylint: disable=too-many-ancestors
     """Filter-only form for topology device query params (not a Device ModelForm)."""
 
     model = Device
@@ -50,6 +61,7 @@ class DeviceFilterForm(TenancyFilterForm, NautobotFilterForm):  # pylint: disabl
     #             "show_neighbors",
     #             "show_circuit",
     #             "show_power",
+    #             "show_bgp",
     #         ),
     #     ),
     #     (_("Device"), ("id",)),
@@ -180,6 +192,7 @@ class DeviceFilterForm(TenancyFilterForm, NautobotFilterForm):  # pylint: disabl
     show_neighbors = forms.BooleanField(label=_("Show Neighbors"), required=False, initial=False)
     show_circuit = forms.BooleanField(label=_("Show Circuit Terminations"), required=False, initial=False)
     show_power = forms.BooleanField(label=_("Show Power"), required=False, initial=False)
+    show_bgp = forms.BooleanField(label=_("Show BGP Sessions"), required=False, initial=False)
 
 
 class AddDeviceForm(BootstrapMixin, forms.Form):
@@ -281,7 +294,7 @@ class TopologyViewFilterForm(NautobotFilterForm):  # pylint: disable=too-many-an
     tags = TagFilterField(TopologyView)
 
 
-class IndividualOptionsForm(forms.ModelForm):
+class IndividualOptionsForm(OptionalLayersMixin, forms.ModelForm):
     """Form for editing per-user topology display preferences."""
 
     fieldsets = (
@@ -398,6 +411,15 @@ class IndividualOptionsForm(forms.ModelForm):
             "Displays how the devices are powered: the cables to their power "
             "ports, and the power feeds and panels back to the source. "
             "Arrows point in the direction of the power flow."
+        ),
+    )
+    show_bgp = forms.BooleanField(
+        label=_("Show BGP Sessions"),
+        required=False,
+        initial=False,
+        help_text=_(
+            "Displays BGP sessions from the BGP Models app as dashed lines: "
+            "purple for eBGP, green for iBGP and gray for disabled sessions."
         ),
     )
     draw_default_layout = forms.BooleanField(

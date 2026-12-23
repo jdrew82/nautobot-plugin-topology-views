@@ -7,7 +7,11 @@ from nautobot.dcim.models import Cable, CablePath, Device, Interface, PowerFeed,
 
 from nautobot_topology.graph import cabling
 from nautobot_topology.graph.base import Edge, Endpoint, NodeRef, Provider
+from nautobot_topology.graph.optional import HAS_BGP_MODELS
 from nautobot_topology.models import IndividualOptions
+
+if HAS_BGP_MODELS:
+    from nautobot_topology.graph.bgp import BgpProvider
 
 DATA_TYPES = frozenset(value for value, _ in IndividualOptions.CHOICES) - {"power outlet", "power port"}
 POWER_TYPES = frozenset(("power feed", "power outlet", "power port"))
@@ -197,3 +201,5 @@ class PowerProvider(Provider):
 
 
 PROVIDERS = [CircuitProvider, PowerProvider, LogicalConnectionProvider, CableProvider]
+if HAS_BGP_MODELS:
+    PROVIDERS.append(BgpProvider)

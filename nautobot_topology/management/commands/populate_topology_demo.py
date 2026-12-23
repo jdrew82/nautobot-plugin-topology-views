@@ -21,7 +21,13 @@ from nautobot.dcim.models import (
 from nautobot.extras.models import Role, Status, Tag
 from nautobot.ipam.models import IPAddress, IPAddressToInterface, Namespace, Prefix
 
+from nautobot_topology.graph.optional import HAS_BGP_MODELS
 from nautobot_topology.management.demo_power import DemoPower
+
+if HAS_BGP_MODELS:
+    from nautobot_topology.management.demo_bgp import DemoBgp
+else:
+    DemoBgp = None  # pylint: disable=invalid-name
 
 DEMO_TAG_NAME = "topology-demo"
 
@@ -114,13 +120,18 @@ class Command(BaseCommand):
             action="store_true",
             help="Leave out the power panels, power feeds, UPSs and PDUs.",
         )
+        parser.add_argument(
+            "--no-bgp",
+            action="store_true",
+            help="Leave out the BGP sessions. They are always left out if the BGP Models app is not installed.",
+        )
 
     def handle(self, *args, **options):
         """Populate demo topology data or flush objects tagged as demo."""
         if options["flush"]:
             self._flush()
             return
-        self._populate(power=not options["no_power"])
+        self._populate(power=not options["no_power"], bgp=HAS_BGP_MODELS and not options["no_bgp"])
 
     # ------------------------------------------------------------------
     # Flush
@@ -133,6 +144,11 @@ class Command(BaseCommand):
             return
 
         with transaction.atomic():
+            # Delete BGP objects before the devices and IP addresses that they use
+            if HAS_BGP_MODELS:
+                for name, count in DemoBgp.flush(tag):
+                    self.stdout.write(f"  Deleted {count} {name}")
+
             # Delete cables first (they reference interfaces which reference devices)
             cables = Cable.objects.filter(tags=tag)
             count = cables.count()
@@ -190,7 +206,7 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------
 
     @transaction.atomic
-    def _populate(self, power):  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
+    def _populate(self, power, bgp):  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
         self.stdout.write("Creating demo topology data...")
 
         # -- Tag --
@@ -546,6 +562,10 @@ class Command(BaseCommand):
         if power:
             DemoPower(demo_tag, _get_or_create_role).create([site_def["name"] for site_def in SITES])
             self.stdout.write("  Created the power topology")
+
+        if bgp:
+            count = DemoBgp(demo_tag, _get_or_create_status).create([site_def["name"] for site_def in SITES])
+            self.stdout.write(f"  Created {count} BGP sessions")
 
         # ------------------------------------------------------------------
         # Summary

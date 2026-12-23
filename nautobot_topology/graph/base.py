@@ -1,7 +1,7 @@
 """Data structures shared by the graph providers, service and renderer."""
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, FrozenSet, List, Set, Type
+from typing import Any, Dict, FrozenSet, List, Set, Tuple, Type
 
 from django.db.models import Model
 
@@ -31,6 +31,8 @@ class Edge:
     b: Endpoint
     url: str = ""
     color: str = ""
+    # More (label, value) rows for the tooltip. Empty values are left out.
+    details: Tuple[Tuple[str, Any], ...] = ()
 
 
 @dataclass

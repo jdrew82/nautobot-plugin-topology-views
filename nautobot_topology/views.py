@@ -19,16 +19,11 @@ from django.urls import reverse
 from django.views.generic import View
 from nautobot.apps.ui import Button, ObjectDetailContent, ObjectFieldsPanel, SectionChoices
 from nautobot.apps.views import NautobotUIViewSet
-from nautobot.circuits.models import Circuit
 from nautobot.core.forms.forms import DynamicFilterFormSet
 from nautobot.core.utils.requests import get_filterable_params_from_filter_params
 from nautobot.core.views.mixins import ObjectListViewMixin
 from nautobot.core.views.utils import check_filter_for_display
-from nautobot.dcim.models import (
-    Device,
-    PowerFeed,
-    PowerPanel,
-)
+from nautobot.dcim.models import Device
 from nautobot.extras.models import Role
 
 from nautobot_topology.api.serializers import TopologyViewSerializer
@@ -42,6 +37,7 @@ from nautobot_topology.forms import (
     TopologyViewForm,
 )
 from nautobot_topology.graph import build_graph, render_graph
+from nautobot_topology.graph.service import NODE_TYPES
 from nautobot_topology.models import (
     DEFAULT_VIEW_NAME,
     INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS,
@@ -52,6 +48,7 @@ from nautobot_topology.models import (
 from nautobot_topology.tables import TopologyViewTable
 from nautobot_topology.utils import (
     CONF_IMAGE_DIR,
+    DISPLAY_FLAGS,
     IMAGE_FILETYPES,
     find_image_url,
     get_model_role,
@@ -63,7 +60,7 @@ from nautobot_topology.utils import (
 _TOPOLOGY_NON_FILTER_PARAMS = (
     frozenset(ObjectListViewMixin.non_filter_params)
     | frozenset(("draw_init", "topology_include", "view"))
-    | frozenset(f for f in INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS if f != "draw_default_layout")
+    | frozenset(DISPLAY_FLAGS)
 )
 
 
@@ -176,22 +173,9 @@ class TopologyHomeView(PermissionRequiredMixin, View):
             q.setlist("role_id", list(preselected_device_roles))
             q.setlist("tag", list(preselected_tags))
 
-            if individual_options.save_coords:
-                q["save_coords"] = "on"
-            if individual_options.show_unconnected:
-                q["show_unconnected"] = "on"
-            if individual_options.show_cables:
-                q["show_cables"] = "on"
-            if individual_options.show_logical_connections:
-                q["show_logical_connections"] = "on"
-            if individual_options.show_single_cable_logical_conns:
-                q["show_single_cable_logical_conns"] = "on"
-            if individual_options.show_neighbors:
-                q["show_neighbors"] = "on"
-            if individual_options.show_circuit:
-                q["show_circuit"] = "on"
-            if individual_options.show_power:
-                q["show_power"] = "on"
+            for flag in DISPLAY_FLAGS:
+                if getattr(individual_options, flag):
+                    q[flag] = "on"
             if individual_options.draw_default_layout:
                 q["draw_init"] = "true"
             else:
@@ -231,7 +215,7 @@ class TopologyHomeView(PermissionRequiredMixin, View):
 
 
 CONFIG = settings.PLUGINS_CONFIG["nautobot_topology"]
-ADDITIONAL_ROLES = (PowerPanel, PowerFeed, Circuit)
+ADDITIONAL_ROLES = tuple(model for model in NODE_TYPES if model is not Device)
 
 
 class TopologyImagesView(PermissionRequiredMixin, View):
@@ -365,15 +349,7 @@ class TopologyIndividualOptionsView(PermissionRequiredMixin, View):
                     id=queryset.id
                 ).preselected_device_roles.all(),
                 "preselected_tags": IndividualOptions.objects.get(id=queryset.id).preselected_tags.all(),
-                "save_coords": queryset.save_coords,
-                "show_unconnected": queryset.show_unconnected,
-                "show_cables": queryset.show_cables,
-                "show_logical_connections": queryset.show_logical_connections,
-                "show_single_cable_logical_conns": queryset.show_single_cable_logical_conns,
-                "show_neighbors": queryset.show_neighbors,
-                "show_circuit": queryset.show_circuit,
-                "show_power": queryset.show_power,
-                "draw_default_layout": queryset.draw_default_layout,
+                **{name: getattr(queryset, name) for name in INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS},
             },
         )
 

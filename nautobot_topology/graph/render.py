@@ -5,14 +5,26 @@ from django.utils.html import format_html, format_html_join
 from nautobot.circuits.models import Circuit
 from nautobot.dcim.models import Device, PowerFeed, PowerPanel
 
+from nautobot_topology.graph.optional import HAS_BGP_MODELS, AutonomousSystem
 from nautobot_topology.graph.service import node_id
 from nautobot_topology.models import RoleImage
 from nautobot_topology.utils import CONF_IMAGE_DIR, LinePattern, find_image_in_dir, find_image_url, get_model_slug
 
-EDGE_TITLES = {"cable": "Cable", "logical": "Interface Connection", "power": "Power Feed", "power cable": "Power Cable"}
+EDGE_TITLES = {
+    "bgp": "BGP Session",
+    "cable": "Cable",
+    "ebgp": "eBGP Session",
+    "ibgp": "iBGP Session",
+    "logical": "Interface Connection",
+    "power": "Power Feed",
+    "power cable": "Power Cable",
+}
 
 EDGE_STYLES = {
+    "bgp": {"dashes": LinePattern.bgp, "width": 2, "color": "#8e24aa"},
     "circuit": {"dashes": True},
+    "ebgp": {"dashes": LinePattern.bgp, "width": 2, "color": "#8e24aa"},
+    "ibgp": {"dashes": LinePattern.bgp, "width": 2, "color": "#00897b"},
     "logical": {"dashes": LinePattern.logical, "width": 3, "color": "#f1c232"},
     "power": {"dashes": LinePattern.power, "arrows": "to"},
     "power cable": {"arrows": "to"},
@@ -41,6 +53,8 @@ def render_graph(graph, view=None):
 def _label(obj):
     if isinstance(obj, Circuit):
         return obj.cid
+    if HAS_BGP_MODELS and isinstance(obj, AutonomousSystem):
+        return str(obj)
     if isinstance(obj, Device) and not obj.name:
         return str(obj.device_type)
     return obj.name
@@ -50,6 +64,8 @@ def _details(obj):
     """Return the (label, value) rows of a node's tooltip. Empty values are left out."""
     if isinstance(obj, Circuit):
         return [("Provider", obj.provider.name), ("Type", obj.circuit_type.name)]
+    if HAS_BGP_MODELS and isinstance(obj, AutonomousSystem):
+        return [("Provider", obj.provider.name if obj.provider else None), ("Description", obj.description)]
     if isinstance(obj, PowerPanel):
         return [
             ("Location", obj.location.name),
@@ -117,13 +133,14 @@ def _edge(number, edge, nodes):
             title = format_html("Circuit provider: {}<br>Termination", port)
         ends.append(format_html("{} [{}]", _label(obj), port) if port else _label(obj))
 
+    details = format_html_join("", "<br>{}: {}", [row for row in edge.details if row[1] not in (None, "")])
     data = {
         "id": number,
         "from": node_id(edge.a.node),
         "to": node_id(edge.b.node),
         "color": "#2b7ce9",
         # The page inserts titles as HTML, so every value must be escaped.
-        "title": format_html("{} between<br>{}<br>{}", title, *ends),
+        "title": format_html("{} between<br>{}<br>{}{}", title, *ends, details),
         **EDGE_STYLES.get(edge.kind, {}),
     }
     if edge.url:

@@ -33,6 +33,19 @@ IMAGE_FILETYPES = (
     "webp",
 )
 
+# The options that decide what the topology page shows. Each is also a field of IndividualOptions.
+DISPLAY_FLAGS = (
+    "save_coords",
+    "show_unconnected",
+    "show_cables",
+    "show_logical_connections",
+    "show_single_cable_logical_conns",
+    "show_neighbors",
+    "show_circuit",
+    "show_power",
+    "show_bgp",
+)
+
 # App-relative path prefix for image lookup
 _IMG_STATIC_PREFIX = "nautobot_topology/img"
 
@@ -168,90 +181,18 @@ def _request_query_dict(request):
     return getattr(request, "query_params", request.GET)
 
 
-def get_query_settings(request):  # pylint: disable=too-many-branches
-    """Parse topology display/save flags from request GET parameters."""
-    params = _request_query_dict(request)
-    save_coords = False
-    if "save_coords" in params:
-        if params["save_coords"] == "on":
-            save_coords = True
-    # General options overrides
-    if save_coords is True and settings.PLUGINS_CONFIG["nautobot_topology"]["allow_coordinates_saving"] is False:
-        save_coords = False
-        messages.warning(request, "Coordinate saving not allowed. Setting has been overridden")
-    elif settings.PLUGINS_CONFIG["nautobot_topology"]["always_save_coordinates"] is True:
-        save_coords = True
-
-    # Individual options
-    show_unconnected = False
-    if "show_unconnected" in params:
-        if params["show_unconnected"] == "on":
-            show_unconnected = True
-
-    show_power = False
-    if "show_power" in params:
-        if params["show_power"] == "on":
-            show_power = True
-
-    show_circuit = False
-    if "show_circuit" in params:
-        if params["show_circuit"] == "on":
-            show_circuit = True
-
-    show_logical_connections = False
-    if "show_logical_connections" in params:
-        if params["show_logical_connections"] == "on":
-            show_logical_connections = True
-
-    show_single_cable_logical_conns = False
-    if "show_single_cable_logical_conns" in params:
-        if params["show_single_cable_logical_conns"] == "on":
-            show_single_cable_logical_conns = True
-
-    show_cables = False
-    if "show_cables" in params:
-        if params["show_cables"] == "on":
-            show_cables = True
-
-    show_neighbors = False
-    if "show_neighbors" in params:
-        if params["show_neighbors"] == "on":
-            show_neighbors = True
-
-    return (
-        save_coords,
-        show_unconnected,
-        show_power,
-        show_circuit,
-        show_logical_connections,
-        show_single_cable_logical_conns,
-        show_cables,
-        show_neighbors,
-    )
-
-
 def topology_request_flags(request):
     """Return the display options of a Django or DRF request."""
-    (
-        save_coords,
-        show_unconnected,
-        show_power,
-        show_circuit,
-        show_logical_connections,
-        show_single_cable_logical_conns,
-        show_cables,
-        show_neighbors,
-    ) = get_query_settings(request)
-    return {
-        "show_unconnected": show_unconnected,
-        "save_coords": save_coords,
-        "show_cables": show_cables,
-        "show_circuit": show_circuit,
-        "show_logical_connections": show_logical_connections,
-        "show_single_cable_logical_conns": show_single_cable_logical_conns,
-        "show_neighbors": show_neighbors,
-        "show_power": show_power,
-    }
+    params = _request_query_dict(request)
+    flags = {name: params.get(name) == "on" for name in DISPLAY_FLAGS}
+
+    config = settings.PLUGINS_CONFIG["nautobot_topology"]
+    if flags["save_coords"] and config["allow_coordinates_saving"] is False:
+        flags["save_coords"] = False
+        messages.warning(request, "Coordinate saving not allowed. Setting has been overridden")
+    elif config["always_save_coordinates"] is True:
+        flags["save_coords"] = True
+    return flags
 
 
 class LinePattern:  # pylint: disable=too-few-public-methods
@@ -259,6 +200,7 @@ class LinePattern:  # pylint: disable=too-few-public-methods
 
     power = [5, 5, 3, 3]
     logical = [1, 10, 1, 10]
+    bgp = [12, 6]
 
 
 def export_data_to_xml(data: dict):  # pylint: disable=too-many-branches,too-many-statements
@@ -319,6 +261,8 @@ def export_data_to_xml(data: dict):  # pylint: disable=too-many-branches,too-man
         if "dashes" in edge:
             if edge["dashes"] == LinePattern.power:
                 dashes = "dashed=1;dashPattern=6 6;"
+            if edge["dashes"] == LinePattern.bgp:
+                dashes = "dashed=1;dashPattern=12 6;strokeWidth=2;"
             if edge["dashes"] == LinePattern.logical:
                 dashes = "dashed=1;dashPattern=1 4;strokeWidth=2;"
 

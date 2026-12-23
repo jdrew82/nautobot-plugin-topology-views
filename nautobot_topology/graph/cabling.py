@@ -8,6 +8,10 @@ the difference.
 # CableToCableTermination does not exist before Nautobot 3.2.
 # pylint: disable=no-member
 
+# The fields that Nautobot 3.2 removed are only used on older versions. Older linters do not know the check.
+# pylint: disable=unknown-option-value
+# pylint: disable=nb-removed-termination-a-b-field
+
 from typing import NamedTuple
 
 from django.db.models import Prefetch, Q

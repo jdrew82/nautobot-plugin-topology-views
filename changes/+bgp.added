@@ -1,0 +1,2 @@
+Added a layer with BGP sessions from the BGP Models app, which is optional. Peers without a device are drawn as their autonomous system.
+Added BGP data to the demo command.

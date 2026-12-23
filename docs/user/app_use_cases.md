@@ -26,6 +26,26 @@ Power feeds connect panels through their **destination panel**. A UPS can be a p
 
 `nautobot-server populate_topology_demo` creates an example of both. Use `--no-power` to leave out the power data.
 
+### BGP
+
+The **Show BGP Sessions** layer draws the peerings of the [BGP Models app](https://docs.nautobot.com/projects/bgp-models/en/latest/). The option only appears if that app is installed and enabled.
+
+| Line | Meaning |
+| ---- | ------- |
+| Purple dashes | eBGP session, or one whose type is unknown because the user may not view the AS numbers |
+| Green dashes | iBGP session |
+| Gray dashes | Session that is disabled at one end or both |
+
+The tooltip of a session shows the address or interface and the AS number of both ends, the status of the peering and its address families. This includes what an endpoint inherits from its peer group, peer group template or routing instance. Clicking the session opens the peering.
+
+A peer without a routing instance, such as an internet provider, appears as its autonomous system. All sessions to the same autonomous system lead to the same icon.
+
+Sessions to devices outside of the filter appear if **Show Neighbors** is on. These can be devices that are not directly connected, such as route reflectors.
+
+Users need permission to view peerings, peer endpoints, BGP routing instances and autonomous systems. Without permission to view IP addresses, interfaces or address families, only the tooltip is shorter.
+
+`nautobot-server populate_topology_demo` creates BGP sessions if the BGP Models app is installed. Use `--no-bgp` to leave them out.
+
 ## Screenshots
 
 !!! warning "Developer Note - Remove Me!"

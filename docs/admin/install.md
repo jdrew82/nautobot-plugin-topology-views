@@ -9,6 +9,7 @@ Here you will find detailed instructions on how to **install** and **configure**
 
 - The app is compatible with Nautobot 3.0.0 and higher.
 - Databases supported: PostgreSQL, MySQL
+- Optional: [BGP Models](https://docs.nautobot.com/projects/bgp-models/en/latest/) 3.0.0 and higher, for the layer with BGP sessions
 
 !!! note
     Please check the [dedicated page](compatibility_matrix.md) for a full compatibility matrix and the deprecation policy.

@@ -13,6 +13,7 @@ from nautobot.apps.models import BaseModel, PrimaryModel, extras_features
 
 from nautobot_topology.utils import (
     CONF_IMAGE_DIR,
+    DISPLAY_FLAGS,
     IMAGE_DIR,
     find_image_url,
     get_model_role,
@@ -150,17 +151,7 @@ class TopologyView(PrimaryModel):  # pylint: disable=too-many-ancestors
         return f"{reverse('plugins:nautobot_topology:home')}?view={self.pk}"
 
 
-INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS = (
-    "save_coords",
-    "show_unconnected",
-    "show_cables",
-    "show_logical_connections",
-    "show_single_cable_logical_conns",
-    "show_neighbors",
-    "show_circuit",
-    "show_power",
-    "draw_default_layout",
-)
+INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS = (*DISPLAY_FLAGS, "draw_default_layout")
 
 
 class IndividualOptions(BaseModel):
@@ -201,6 +192,7 @@ class IndividualOptions(BaseModel):
     show_neighbors = models.BooleanField(default=False)
     show_circuit = models.BooleanField(default=False)
     show_power = models.BooleanField(default=False)
+    show_bgp = models.BooleanField(default=False)
     draw_default_layout = models.BooleanField(default=False)
 
     def __str__(self):

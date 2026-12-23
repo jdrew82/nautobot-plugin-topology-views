@@ -8,6 +8,7 @@ from nautobot.circuits.models import Circuit
 from nautobot.dcim.models import Device, PowerFeed, PowerPanel
 
 from nautobot_topology.graph.base import Context, Graph, NodeRef
+from nautobot_topology.graph.optional import HAS_BGP_MODELS, AutonomousSystem
 from nautobot_topology.graph.providers import PROVIDERS, CableProvider
 
 # The types of nodes, with the relations that the renderer reads.
@@ -17,6 +18,8 @@ NODE_TYPES = {
     PowerFeed: ("power_panel",),
     PowerPanel: ("location",),
 }
+if HAS_BGP_MODELS:
+    NODE_TYPES[AutonomousSystem] = ("provider",)
 
 
 def node_id(ref):
