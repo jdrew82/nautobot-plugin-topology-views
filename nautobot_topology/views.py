@@ -1,14 +1,17 @@
 """Views for nautobot_topology."""
 
 import time
+from contextlib import suppress
 from functools import reduce
 from urllib.parse import urlencode
+from uuid import UUID
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.http import Http404, HttpRequest, HttpResponseRedirect, QueryDict
 from django.shortcuts import render
@@ -31,6 +34,7 @@ from nautobot.extras.models import Role
 from nautobot_topology.api.serializers import TopologyViewSerializer
 from nautobot_topology.filters import DeviceFilterSet, TopologyViewFilterSet
 from nautobot_topology.forms import (
+    AddDeviceForm,
     DeviceFilterForm,
     IndividualOptionsForm,
     TopologyViewBulkEditForm,
@@ -58,7 +62,7 @@ from nautobot_topology.utils import (
 
 _TOPOLOGY_NON_FILTER_PARAMS = (
     frozenset(ObjectListViewMixin.non_filter_params)
-    | frozenset(("draw_init", "view"))
+    | frozenset(("draw_init", "topology_include", "view"))
     | frozenset(f for f in INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS if f != "draw_default_layout")
 )
 
@@ -75,11 +79,23 @@ def get_topology_dynamic_filter_form():
     return DynamicFilterFormSet(filterset=DeviceFilterSet())
 
 
+def included_device_ids(request):
+    """Return the ids of the devices that were added to the topology by hand. Invalid ids are ignored."""
+    params = getattr(request, "query_params", request.GET)
+    ids = set()
+    for value in params.getlist("topology_include"):
+        with suppress(ValueError):
+            ids.add(UUID(value))
+    return ids
+
+
 def filtered_topology_devices_and_options(request, user):
     """Filter the devices that the user may view and load or create IndividualOptions for the user."""
     params = getattr(request, "query_params", request.GET)
-    queryset = Device.objects.restrict(user, "view").select_related("device_type", "role")
-    queryset = DeviceFilterSet(params, queryset).qs
+    viewable = Device.objects.restrict(user, "view").select_related("device_type", "role")
+    queryset = DeviceFilterSet(params, viewable).qs
+    if included := included_device_ids(request):
+        queryset = viewable.filter(Q(pk__in=queryset.order_by().values("pk")) | Q(pk__in=included))
     individual_options, _ = IndividualOptions.objects.get_or_create(user_id=user.id)
     return queryset, individual_options
 
@@ -99,7 +115,13 @@ def requested_topology_view(request):
 def topology_data_from_request(request, queryset, individual_options):
     """Build topology nodes/edges from request query params and a filtered Device queryset."""
     flags = topology_request_flags(request)
-    graph = build_graph(queryset, request.user, flags, ignored_types=individual_options.ignore_cable_type)
+    graph = build_graph(
+        queryset,
+        request.user,
+        flags,
+        ignored_types=individual_options.ignore_cable_type,
+        always_shown=included_device_ids(request),
+    )
     return render_graph(graph, requested_topology_view(request))
 
 
@@ -196,6 +218,7 @@ class TopologyHomeView(PermissionRequiredMixin, View):
             "nautobot_topology/index.html",
             {
                 "filter_form": DeviceFilterForm(request.GET, label_suffix=""),
+                "add_device_form": AddDeviceForm(label_suffix=""),
                 "dynamic_filter_form": get_topology_dynamic_filter_form(),
                 "filter_params": get_topology_filter_display_params(request, self.queryset),
                 "topology_data": topo_data,

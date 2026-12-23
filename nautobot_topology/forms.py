@@ -4,6 +4,7 @@ from django import forms
 from django.conf import settings
 from django.utils.translation import gettext as _
 from nautobot.apps.forms import (
+    BootstrapMixin,
     DynamicModelChoiceField,
     NautobotBulkEditForm,
     NautobotModelForm,
@@ -12,9 +13,18 @@ from nautobot.apps.forms import (
 from nautobot.core.forms import BOOLEAN_WITH_BLANK_CHOICES
 from nautobot.core.forms.fields import DynamicModelMultipleChoiceField, TagFilterField
 from nautobot.dcim.choices import DeviceStatusChoices
-from nautobot.dcim.models import Device, DeviceType, Location, Manufacturer, Platform, Rack
+from nautobot.dcim.models import (
+    Device,
+    DeviceType,
+    Interface,
+    InterfaceTemplate,
+    Location,
+    Manufacturer,
+    Platform,
+    Rack,
+)
 from nautobot.extras.forms.base import NautobotFilterForm
-from nautobot.extras.models import Role
+from nautobot.extras.models import Role, Status
 from nautobot.tenancy.forms import TenancyFilterForm
 
 from nautobot_topology.models import INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS, IndividualOptions, TopologyView
@@ -74,6 +84,12 @@ class DeviceFilterForm(TenancyFilterForm, NautobotFilterForm):  # pylint: disabl
         required=False,
         label=_("Saved view"),
         help_text=_("Places the nodes as in this view."),
+    )
+    topology_include = DynamicModelMultipleChoiceField(
+        queryset=Device.objects.all(),
+        required=False,
+        label=_("Also show"),
+        help_text=_("Devices to show in addition to those that match the filters."),
     )
     id = DynamicModelMultipleChoiceField(
         queryset=Device.objects.all(),
@@ -164,6 +180,52 @@ class DeviceFilterForm(TenancyFilterForm, NautobotFilterForm):  # pylint: disabl
     show_neighbors = forms.BooleanField(label=_("Show Neighbors"), required=False, initial=False)
     show_circuit = forms.BooleanField(label=_("Show Circuit Terminations"), required=False, initial=False)
     show_power = forms.BooleanField(label=_("Show Power"), required=False, initial=False)
+
+
+class AddDeviceForm(BootstrapMixin, forms.Form):
+    """Fields of the "Add Device" dialog on the topology page.
+
+    The page submits them to Nautobot's REST API. A ``$`` in the query parameters refers to another field.
+    """
+
+    FREE_PORT = {"has_cable": False, "kind": "physical"}
+
+    add_device = DynamicModelChoiceField(queryset=Device.objects.all(), required=False, label=_("Device"))
+    add_interface = DynamicModelChoiceField(
+        queryset=Interface.objects.all(),
+        required=False,
+        label=_("Its interface"),
+        query_params={"device": "$add_device", **FREE_PORT},
+    )
+
+    new_name = forms.CharField(max_length=255, required=False, label=_("Name"))
+    new_device_type = DynamicModelChoiceField(queryset=DeviceType.objects.all(), required=False, label=_("Device type"))
+    new_role = DynamicModelChoiceField(
+        queryset=Role.objects.all(), required=False, label=_("Role"), query_params={"content_types": "dcim.device"}
+    )
+    new_location = DynamicModelChoiceField(
+        queryset=Location.objects.all(),
+        required=False,
+        label=_("Location"),
+        query_params={"content_type": "dcim.device"},
+    )
+    new_status = DynamicModelChoiceField(
+        queryset=Status.objects.all(), required=False, label=_("Status"), query_params={"content_types": "dcim.device"}
+    )
+    new_interface = DynamicModelChoiceField(
+        queryset=InterfaceTemplate.objects.all(),
+        required=False,
+        label=_("Its interface"),
+        query_params={"device_type": "$new_device_type"},
+    )
+
+    link_device = DynamicModelChoiceField(queryset=Device.objects.all(), required=False, label=_("Connect to device"))
+    link_interface = DynamicModelChoiceField(
+        queryset=Interface.objects.all(),
+        required=False,
+        label=_("Interface"),
+        query_params={"device": "$link_device", **FREE_PORT},
+    )
 
 
 class TopologyViewForm(NautobotModelForm):  # pylint: disable=too-many-ancestors

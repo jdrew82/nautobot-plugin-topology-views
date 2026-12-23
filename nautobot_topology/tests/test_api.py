@@ -10,7 +10,7 @@ from django.urls import reverse
 from nautobot.circuits.models import Circuit
 from nautobot.dcim.models import PowerFeed, PowerPanel
 from nautobot.extras.models import Role
-from nautobot.users.models import ObjectPermission
+from nautobot.users.models import ObjectPermission, Token
 
 import nautobot_topology
 from nautobot_topology.models import RoleImage, TopologyView
@@ -139,6 +139,23 @@ class ExportTest(TopologyTestCase):
         self.assertHttpStatus(self.client.get(self.url), 400)
 
 
+class TokenTest(TopologyTestCase):
+    """Access to the topology endpoints without a session."""
+
+    def test_token(self):
+        """The endpoints accept API tokens, and refuse users without permission."""
+        header = {"HTTP_AUTHORIZATION": f"Token {Token.objects.create(user=self.user).key}"}
+        self.client.logout()
+        urls = [f"/api/plugins/topology/{name}/?show_cables=on" for name in ("topology-data", "xml-export")]
+        with override_settings(STATIC_ROOT=str(Path(nautobot_topology.__file__).parent / "static")):
+            for url in urls:
+                self.assertHttpStatus(self.client.get(url, **header), 200)
+                self.assertHttpStatus(self.client.get(url), 403)
+        ObjectPermission.objects.filter(object_types__model="device").delete()
+        for url in urls:
+            self.assertHttpStatus(self.client.get(url, **header), 403)
+
+
 class RoleImageTest(TopologyTestCase):
     """Choosing icons per role."""
 
@@ -194,12 +211,13 @@ class ApiUrlTest(TopologyTestCase):
         self.assertEqual(reverse("plugins:nautobot_topology:home"), "/plugins/topology/topology/")
         for bundle, path in (
             ("app.js", "save-coords/save_coords/"),
+            ("app.js", "topology-data/"),
             ("app.js", "xml-export/"),
             ("images.js", "images/save/"),
         ):
             with self.subTest(path=path):
                 source = self.bundle(bundle)
-                self.assertIn(f"api/plugins/topology/{path}", source)
+                self.assertIn(f"plugins/topology/{path}", source)
                 self.assertNotEqual(self.client.options(f"/api/plugins/topology/{path}").status_code, 404)
 
     @staticmethod

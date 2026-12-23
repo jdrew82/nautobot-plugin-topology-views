@@ -484,3 +484,25 @@ invoke generate-app-config-schema
 ```
 
 This command can only guess the schema, so it's up to the developer to manually update the schema as needed.
+
+## Frontend
+
+The JavaScript and CSS that the browser loads, in `nautobot_topology/static/nautobot_topology/js` and `css`, are built from the source in `nautobot_topology/static_dev`. Do not edit the built files. After a change to the source, build them with [Node.js](https://nodejs.org) and commit both:
+
+```shell
+cd nautobot_topology/static_dev
+npm ci
+npm run bundle
+```
+
+CI fails if the built files do not match their source.
+
+| File | Purpose |
+|---|---|
+| `js/home.js` | Connects the topology page to the modules below |
+| `js/graph.js` | Draws the topology with vis-network |
+| `js/add-device.js` | The dialog that adds devices and cables |
+| `js/address.js` | Reads and changes the parameters in the address of the page |
+| `js/downloads.js` | Exports to draw.io and PNG |
+| `js/api.js` | Requests to the REST API |
+| `js/images.js` | The page for choosing icons |

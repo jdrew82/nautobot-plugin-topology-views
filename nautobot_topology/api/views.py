@@ -4,15 +4,14 @@ from typing import Dict
 from uuid import UUID
 
 from django.conf import settings
-from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 from drf_spectacular.utils import extend_schema
-from nautobot.dcim.models import Device
 from nautobot.extras.api.views import NautobotModelViewSet
 from nautobot.extras.models import Role
 from rest_framework.decorators import action
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ViewSet
 
@@ -29,6 +28,14 @@ from nautobot_topology.views import (
     filtered_topology_devices_and_options,
     topology_data_from_request,
 )
+
+
+class CanViewTopology(BasePermission):
+    """Requires the same permissions as the topology page."""
+
+    def has_permission(self, request, view):
+        """Return whether the user may open the topology."""
+        return request.user.has_perms(("dcim.view_location", "dcim.view_device"))
 
 
 class TopologyViewViewSet(NautobotModelViewSet):  # pylint: disable=too-many-ancestors
@@ -83,12 +90,10 @@ class SaveCoordsViewSet(GenericViewSet):
         return Response({"status": "Position saved."})
 
 
-class ExportTopoToXML(PermissionRequiredMixin, ViewSet):
+class ExportTopoToXML(ViewSet):
     """API endpoint for exporting the topology diagram to draw.io XML format."""
 
-    permission_required = ("dcim.view_location", "dcim.view_device")
-
-    queryset = Device.objects.none()
+    permission_classes = (CanViewTopology,)
     serializer_class = TopologyDummySerializer
 
     def list(self, request):
@@ -103,6 +108,20 @@ class ExportTopoToXML(PermissionRequiredMixin, ViewSet):
         xml_data = export_data_to_xml(topo_data).decode("utf-8")
 
         return HttpResponse(xml_data, content_type="application/xml; charset=utf-8")
+
+
+@extend_schema(exclude=True)
+class TopologyDataViewSet(ViewSet):
+    """API endpoint that lets the topology page reload its graph."""
+
+    permission_classes = (CanViewTopology,)
+    serializer_class = TopologyDummySerializer
+
+    def list(self, request):
+        """Return the same nodes and edges as the topology page with these parameters."""
+        queryset, individual_options = filtered_topology_devices_and_options(request, request.user)
+        topology = topology_data_from_request(request, queryset, individual_options)
+        return Response(topology or {"nodes": [], "edges": [], "view": None})
 
 
 class SaveRoleImageViewSet(NautobotModelViewSet):  # pylint: disable=too-many-ancestors

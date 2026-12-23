@@ -4,8 +4,6 @@ const { sassPlugin } = require('esbuild-sass-plugin')
 const options = {
     bundle: true,
     minify: true,
-    sourcemap: 'external',
-    sourcesContent: false,
     logLevel: 'error'
 }
 
@@ -35,6 +33,7 @@ async function bundleScripts() {
         }
     } catch (err) {
         console.error(err)
+        process.exitCode = 1
     }
 }
 
@@ -53,8 +52,6 @@ async function bundleStyles() {
         const result = await esbuild.build({
             ...options,
             outdir: '../static/nautobot_topology/css/',
-            // Disable sourcemaps for CSS/SCSS files, see #7068
-            sourcemap: false,
             entryPoints,
             plugins: [sassPlugin(pluginOptions)],
             loader: {
@@ -77,6 +74,7 @@ async function bundleStyles() {
         }
     } catch (err) {
         console.error(err)
+        process.exitCode = 1
     }
 }
 

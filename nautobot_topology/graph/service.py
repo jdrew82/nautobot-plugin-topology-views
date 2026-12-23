@@ -33,11 +33,11 @@ def parse_node_id(value):
         return None
 
 
-def build_graph(queryset, user, flags, ignored_types=""):
+def build_graph(queryset, user, flags, ignored_types="", always_shown=()):
     """Return the graph for the selected devices, or None if there are none.
 
     ``flags`` holds the ``show_*`` options of the request. Objects that the user may not view are left
-    out, whatever the providers return.
+    out, whatever the providers return. The devices in ``always_shown`` appear even if nothing links to them.
     """
     selected = dict(queryset.order_by().values_list("pk", "location_id"))
     if not selected:
@@ -66,6 +66,8 @@ def build_graph(queryset, user, flags, ignored_types=""):
     if context.show_unconnected:
         for pk in selected:
             graph.add_node(Device, pk)
+    for pk in always_shown:
+        graph.add_node(Device, pk)
 
     _load_nodes(graph, context)
     return graph

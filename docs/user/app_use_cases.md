@@ -6,6 +6,12 @@ This document describes common use-cases and scenarios for this App.
 
 ## Use-cases and common workflows
 
+### Working with the Diagram
+
+The toolbar finds nodes by name, switches between an organic and a hierarchical layout, zooms, and reloads the topology without moving its nodes. Double-click a node or link to open it in Nautobot.
+
+**Add Device** adds a device that the filters leave out. It can also create a new device, and a cable between it and another device, if the user has permission to add them. Added devices become part of the address of the page and of saved views. To remove one, use the **Also show** filter.
+
 ### Saved Views
 
 A saved view stores the filters and layers of a topology together with the positions of its nodes. Choose **Save as View** on the topology page to create one, and **Topology > Saved Views** to open, edit or delete them.

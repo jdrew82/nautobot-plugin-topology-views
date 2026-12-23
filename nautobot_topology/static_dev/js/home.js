@@ -1,212 +1,72 @@
-import { DataSet } from 'vis-data/esnext'
-import { Network } from 'vis-network/esnext'
-import { getCookie } from './csrftoken.js'
+import { setUpAddDevice } from './add-device.js'
+import { currentParameters, takePositions } from './address.js'
+import { getJson, send } from './api.js'
+import { downloadImage, downloadXml } from './downloads.js'
+import { HIERARCHICAL, ORGANIC, Topology } from './graph.js'
 
-const options = {
-    interaction: {
-        hover: true,
-        hoverConnectedEdges: true,
-        multiselect: true
-    },
-    nodes: {
-        shape: 'image',
-        brokenImage: brokenImage ?? '',
-        size: 35,
-        font: {
-            multi: 'md',
-            face: 'helvetica',
-            color:
-                document.documentElement.dataset.nautobotColorMode === 'dark'
-                    ? '#fff'
-                    : '#000'
+const element = (id) => document.getElementById(id)
+const container = element('visgraph')
+
+const topology = new Topology(container, async (id, position) => {
+    if (!element('id_save_coords')?.checked) return
+    topology.pin(id, position)
+    try {
+        await send('PATCH', 'plugins/topology/save-coords/save_coords/', {
+            node_id: id,
+            view: topology.data.view,
+            ...position
+        })
+    } catch (error) {
+        console.error(`Could not save the position of ${id}:`, error)
+    }
+})
+// Available in the browser console.
+window.topology = topology
+
+if (topologyData) topology.load(topologyData, takePositions())
+
+const onClick = (id, action) =>
+    element(id)?.addEventListener('click', async (event) => {
+        event.preventDefault()
+        try {
+            await action()
+        } catch (error) {
+            console.error(error)
+            window.alert(error.message)
         }
-    },
-    edges: {
-        length: 100,
-        width: 2,
-        font: {
-            face: 'helvetica'
-        },
-        shadow: {
-            enabled: true
-        }
-    },
-    physics: {
-        solver: 'forceAtlas2Based'
+    })
+
+const layoutButtons = { [ORGANIC]: 'btnTopologyOrganic', [HIERARCHICAL]: 'btnTopologyHierarchy' }
+
+function setLayout(layout) {
+    topology.setLayout(layout)
+    for (const [name, id] of Object.entries(layoutButtons)) {
+        element(id).setAttribute('aria-pressed', name === layout)
+        element(id).classList.toggle('active', name === layout)
     }
 }
 
-// Load CSRF token
-const csrftoken = getCookie('csrftoken')
+for (const [layout, id] of Object.entries(layoutButtons)) onClick(id, () => setLayout(layout))
+element(layoutButtons[ORGANIC])?.classList.add('active')
 
-// Render vis graph
-let graph = null // vis graph instance
-
-const container = document.querySelector('#visgraph')
-const coordSaveCheckbox = document.querySelector('#id_save_coords')
-;(function handleLoadData() {
-    if (!topologyData) return
-
-    function htmlTitle(text) {
-        const container = document.createElement('div')
-        container.innerHTML = text
-        return container
-    }
-
-    const nodes = new DataSet(
-        topologyData.nodes.map((node) => ({
-            ...node,
-            title: htmlTitle(node.title)
-        }))
-    )
-
-    // make nodes object available globally in order to update their physics and positions later
-    window.nodes = nodes;
-
-    const edges = new DataSet(
-        topologyData.edges.map((node) => ({
-            ...node,
-            title: htmlTitle(node.title)
-        }))
-    )
-    graph = new Network(container, { nodes, edges }, options)
-    graph.fit()
-
-    graph.on('dragEnd', (params) => {
-        if (coordSaveCheckbox == null) return
-        if (!coordSaveCheckbox.checked) return
-
-        Promise.allSettled(
-            Object.entries(graph.getPositions(params.nodes)).map(
-                async ([nodeId, nodePosition]) => {
-                    window.nodes.update({
-                        id: nodeId,
-                        physics: false,
-                        x: nodePosition.x,
-                        y: nodePosition.y
-                    })
-                    const res = await fetch(
-                        '/' + basePath + 'api/plugins/topology/save-coords/save_coords/',
-                        {
-                            method: 'PATCH',
-                            headers: {
-                                'X-CSRFToken': csrftoken,
-                                Accept: 'application/json',
-                                'Content-Type': 'application/json'
-                            },
-                            body: JSON.stringify({
-                                node_id: nodeId,
-                                x: nodePosition.x,
-                                y: nodePosition.y,
-                                view: topologyData.view
-                            })
-                        }
-                    )
-                    if (!res.ok)
-                        console.error(`Could not save ${nodeId}:`, await res.text())
-                }
-            )
-        )
-    })
-
-    graph.on('doubleClick', (params) => {
-        if (params.nodes.length > 0) {
-            params.nodes.forEach((node) => {
-                window.open(nodes.get(node).href, '_blank')
-            })
-        }
-        else {
-            params.edges.forEach((edge) => {
-                window.open(edges.get(edge).href, '_blank')
-            })
-        }
-    })
-})()
-
-// Download Graph
-const MIME_TYPE = 'image/png'
-
-const downloadButton = document.querySelector('#btnDownloadImage')
-downloadButton.addEventListener('click', (e) => {
-    performGraphDownload()
+onClick('btnTopologyZoomIn', () => topology.zoom(1.2))
+onClick('btnTopologyZoomOut', () => topology.zoom(1 / 1.2))
+onClick('btnTopologyFit', () => topology.fit())
+onClick('btnTopologyRefresh', async () => {
+    const data = await getJson(`plugins/topology/topology-data/?${currentParameters()}`)
+    topology.load(data, topology.positions())
 })
+onClick('btnDownloadImage', () => downloadImage(container))
+onClick('btnDownloadXml', downloadXml)
 
-function performGraphDownload() {
-    const canvas = container.querySelector('canvas')
-    const tempDownloadLink = document.createElement('a')
-    const generatedImageUrl = canvas.toDataURL(MIME_TYPE)
-
-    tempDownloadLink.href = generatedImageUrl
-    tempDownloadLink.download = 'topology'
-    document.body.appendChild(tempDownloadLink)
-    tempDownloadLink.click()
-    document.body.removeChild(tempDownloadLink)
-}
-
-// Download XML
-const downloadXmlButton = document.querySelector('#btnDownloadXml')
-downloadXmlButton.addEventListener('click', (e) => {
-    performXmlDownload()
+const search = element('topology-node-search')
+const find = () => search.classList.toggle('is-invalid', !topology.find(search.value))
+onClick('topology-node-search-btn', find)
+search?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    find()
 })
+search?.addEventListener('input', () => search.classList.remove('is-invalid'))
 
-function performXmlDownload() {
-
-    const tempDownloadLink = document.createElement('a');
-
-    let xml_search_options = '';
-
-    if (typeof is_htmx !== 'undefined') {
-        var curr_url = window.location.href;
-        const sites_prefix = '/sites/'
-        const location_prefix = '/locations/'
-        if (curr_url.includes(sites_prefix)) {
-            var site_id =  curr_url.split(sites_prefix)[1];
-            site_id = site_id.split('/')[0]
-            xml_search_options = 'site_id=' + site_id + '&show_cables=on&show_unconnected=on'
-        }
-        else if (curr_url.includes(location_prefix)) {
-            var location_id =  curr_url.split(location_prefix)[1];
-            location_id = location_id.split('/')[0]
-            xml_search_options = 'location_id=' + location_id + '&show_cables=on&show_unconnected=on'
-        }
-    }
-    else {
-        xml_search_options = new URLSearchParams(window.location.search);
-    }
-
-    
-
-    fetch('/' + basePath + 'api/plugins/topology/xml-export/?' + xml_search_options).then(response => response.text())
-    .then(data => {
-        var blob = new Blob([data ], { type: "text/plain" });
-
-        tempDownloadLink.setAttribute("href", window.URL.createObjectURL(blob));
-        tempDownloadLink.setAttribute("download", 'topology.xml');
-
-        tempDownloadLink.dataset.downloadurl = ["text/plain", tempDownloadLink.download, tempDownloadLink.href].join(":");
-
-        tempDownloadLink.click();
-
-    });
-}
-
-// Theme switching
-const observer = new MutationObserver((mutations) =>
-    mutations.forEach((mutation) => {
-        if (
-            !graph ||
-            mutation.type !== 'attributes' ||
-            mutation.attributeName !== 'data-nautobot-color-mode' ||
-            !(mutation.target instanceof HTMLElement)
-        )
-            return
-        const { nautobotColorMode } = mutation.target.dataset
-        options.nodes.font.color = nautobotColorMode === 'dark' ? '#fff' : '#000'
-        graph.setOptions(options)
-    })
-)
-
-observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['data-nautobot-color-mode']
-})
+setUpAddDevice(topology)

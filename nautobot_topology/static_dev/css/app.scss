@@ -1,11 +1,20 @@
 #visgraph {
   height: 64vh;
+  border: 1px solid #ced4da;
 }
 
 html[data-nautobot-color-mode=dark] #visgraph {
   background-color: #212529;
+  border: 1px solid #495057;
 }
 
+.topology-node-search {
+  width: 14rem;
+}
+
+#topology-add-alert {
+  white-space: pre-line;
+}
 
 .image-dropdown img {
   width: 64px;

@@ -1,0 +1,50 @@
+{% load form_helpers %}
+<div class="modal fade" id="topologyAddDeviceModal" tabindex="-1" aria-labelledby="topologyAddDeviceModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <form class="modal-content" id="topology-add-form" autocomplete="off" novalidate>
+      <div class="modal-header">
+        <h2 class="modal-title fs-4" id="topologyAddDeviceModalLabel">Add Device to Topology</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div id="topology-add-alert" class="alert alert-danger d-none" role="alert"></div>
+        <ul class="nav nav-tabs mb-16" role="tablist">
+          <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="topology-tab-existing" data-bs-toggle="tab" data-bs-target="#topology-pane-existing" type="button" role="tab" aria-controls="topology-pane-existing" aria-selected="true">Existing Device</button>
+          </li>
+          {% if perms.dcim.add_device %}
+          <li class="nav-item" role="presentation">
+            <button class="nav-link" id="topology-tab-new" data-bs-toggle="tab" data-bs-target="#topology-pane-new" type="button" role="tab" aria-controls="topology-pane-new" aria-selected="false">New Device</button>
+          </li>
+          {% endif %}
+        </ul>
+        <div class="tab-content">
+          <div class="tab-pane show active" id="topology-pane-existing" role="tabpanel" aria-labelledby="topology-tab-existing">
+            {% render_field form.add_device %}
+            {% if perms.dcim.add_cable %}{% render_field form.add_interface %}{% endif %}
+          </div>
+          {% if perms.dcim.add_device %}
+          <div class="tab-pane" id="topology-pane-new" role="tabpanel" aria-labelledby="topology-tab-new">
+            {% render_field form.new_name %}
+            {% render_field form.new_device_type %}
+            {% render_field form.new_role %}
+            {% render_field form.new_location %}
+            {% render_field form.new_status %}
+            {% if perms.dcim.add_cable %}{% render_field form.new_interface %}{% endif %}
+          </div>
+          {% endif %}
+        </div>
+        {% if perms.dcim.add_cable %}
+        <hr>
+        <p>To create a cable as well, choose an interface on both devices. Only interfaces without a cable are listed.</p>
+        {% render_field form.link_device %}
+        {% render_field form.link_interface %}
+        {% endif %}
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="topology-add-submit">Add</button>
+      </div>
+    </form>
+  </div>
+</div>

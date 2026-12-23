@@ -20,7 +20,9 @@
 {% endblock drawer %}
 
 {% block content %}
-  <div class="align-items-center d-flex flex-wrap gap-8 justify-content-end mb-16 d-print-none" id="topology-toolbar">
+  <div class="align-items-center d-flex flex-wrap gap-8 mb-16 d-print-none" id="topology-toolbar">
+    {% include "nautobot_topology/includes/topology_controls.html" %}
+    <div class="flex-grow-1"></div>
     {% block extra_controls %}{% endblock extra_controls %}
     {% if filter_form %}
     <div class="align-items-center d-flex gap-4">
@@ -69,11 +71,13 @@
       <div id="visgraph"></div>
     </div>
   </div>
+
+  {% include "nautobot_topology/includes/add_device_modal.html" with form=add_device_form %}
 {% endblock content %}
 
 {% block javascript %}
 {{ topology_data|json_script:"topology-data" }}
-<script type="text/javascript">
+<script>
   const brokenImage = '{{ broken_image }}';
   const topologyData = JSON.parse(document.getElementById("topology-data").textContent);
   const basePath = '{{ basepath }}';

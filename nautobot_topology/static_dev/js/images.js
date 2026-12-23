@@ -1,22 +1,12 @@
-import { getCookie } from './csrftoken.js'
+import { send } from './api.js'
 import { toast } from './toast.js'
 
 const mapping = {}
-const csrftoken = getCookie('csrftoken')
 
 document.querySelector('form#images').addEventListener('submit', async (e) => {
     e.preventDefault()
-    try {        
-        const res = await fetch('/' + basePath + 'api/plugins/topology/images/save/', {
-            method: 'POST',
-            body: JSON.stringify(mapping),
-            headers: {
-                'X-CSRFToken': csrftoken,
-                'Content-Type': 'application/json'
-            }
-        })
-
-        if (!res.ok) throw new Error(await res.text())
+    try {
+        await send('POST', 'plugins/topology/images/save/', mapping)
         toast.success('Saved settings')
     } catch (err) {
         console.dir(err)

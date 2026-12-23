@@ -1,0 +1,1 @@
+Split the frontend source into modules and added a CI check that the built files match it.

@@ -6,7 +6,8 @@
 <div class="modal-header">
     <h5 class="modal-title">Topology</h5>
     <div class="controls">
-    	<div class="control-group">
+    	<div class="control-group d-flex flex-wrap align-items-center gap-4">
+			{% include "nautobot_topology/includes/topology_controls.html" %}
 			{% block extra_controls %}{% endblock extra_controls %}
 			<a id="btnDownloadXml" class="btn btn-sm btn-info" href="#">
 				<i class="mdi mdi-download"></i>
@@ -30,15 +31,16 @@
     </div>
 </div>
 
-<style type="text/css">
+<style>
     .modal-dialog {
         max-width: 902px !important;
     }
 </style>
 
 {{ topology_data|json_script:"topology-data" }}
-<script type="text/javascript">
+<script>
     var is_htmx = true;
+    var basePath = '{{ basepath }}';
     var brokenImage = '{{ broken_image }}';
     var topologyData = JSON.parse(document.getElementById("topology-data").textContent);
 </script>
