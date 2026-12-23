@@ -231,7 +231,7 @@ def get_query_settings(request):  # pylint: disable=too-many-branches
 
 
 def topology_request_flags(request):
-    """Build keyword arguments for ``get_topology_data`` from a Django or DRF request."""
+    """Return the display options of a Django or DRF request."""
     (
         save_coords,
         show_unconnected,

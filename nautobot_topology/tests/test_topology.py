@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-from unittest import expectedFailure
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import F, Value
@@ -16,7 +15,7 @@ from nautobot.users.models import ObjectPermission
 
 import nautobot_topology
 from nautobot_topology.models import Coordinate, CoordinateGroup, IndividualOptions
-from nautobot_topology.tests.base import TopologyTestCase
+from nautobot_topology.tests.base import TopologyTestCase, connect
 
 
 def expected_pairs(*sites):
@@ -30,18 +29,6 @@ def expected_pairs(*sites):
 
 
 WAN_PAIRS = [("lax-dc1-border-1", "nyc-dc1-border-1"), ("lax-dc1-border-2", "nyc-dc1-border-2")]
-
-
-def connect(term_a, term_b, **kwargs):
-    """Cable two terminations together."""
-    return Cable.objects.create(
-        termination_a_type=ContentType.objects.get_for_model(term_a),
-        termination_a_id=term_a.pk,
-        termination_b_type=ContentType.objects.get_for_model(term_b),
-        termination_b_id=term_b.pk,
-        status=Status.objects.get(name="Connected"),
-        **kwargs,
-    )
 
 
 class CableTopologyTest(TopologyTestCase):
@@ -74,7 +61,6 @@ class CableTopologyTest(TopologyTestCase):
         IndividualOptions.objects.create(user_id=self.user.pk, ignore_cable_type="interface")
         self.assertEqual(self.get_topology(show_cables="on")["edges"], [])
 
-    @expectedFailure  # Types are matched as "frontport", but the supported list says "front port".
     def test_patch_panel_cables(self):
         """Cables to front ports are drawn."""
         rear = RearPort.objects.create(device=self.demo_device("nyc-dc1-leaf-2"), name="Rear 1", positions=1)
@@ -161,7 +147,6 @@ class OtherLayersTest(TopologyTestCase):
         self.assertTrue(graph["edges"][0]["dashes"])
         self.assertIn(f"c{circuit.pk}", [node["id"] for node in graph["nodes"]])
 
-    @expectedFailure  # Reads PowerFeed.cable_end, which Nautobot does not have, so the page crashes.
     def test_power(self):
         """A power feed cabled to a device is drawn with its panel."""
         active = Status.objects.get(name="Active")

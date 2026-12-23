@@ -1,22 +1,19 @@
 """Views for nautobot_topology."""
 
-# Module aggregates UI, coordinate CRUD, and topology graph building.
+# Module aggregates UI and coordinate CRUD.
 # pylint: disable=too-many-lines
 
 import time
 from functools import reduce
-from itertools import chain
-from typing import DefaultDict, Dict, Optional, Union
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Count
 from django.db.models.functions import Lower
 from django.http import HttpRequest, HttpResponseRedirect, QueryDict
-from django.shortcuts import get_object_or_404, render
-from django.utils.html import format_html, format_html_join
+from django.shortcuts import render
 from django.views.generic import View
 from nautobot.apps.views import (
     BulkImportView,
@@ -25,24 +22,18 @@ from nautobot.apps.views import (
     ObjectListView,
     ObjectView,
 )
-from nautobot.circuits.models import Circuit, CircuitTermination, ProviderNetwork
+from nautobot.circuits.models import Circuit
 from nautobot.core.forms.forms import DynamicFilterFormSet
 from nautobot.core.utils.requests import get_filterable_params_from_filter_params
 from nautobot.core.views.mixins import ObjectListViewMixin
 from nautobot.core.views.utils import check_filter_for_display
 from nautobot.dcim.models import (
-    Cable,
     Device,
-    FrontPort,
-    Interface,
     PowerFeed,
     PowerPanel,
-    RearPort,
-    device_components,
 )
 from nautobot.extras.models import Role
 
-import nautobot_topology.models
 from nautobot_topology.filters import (
     CircuitCoordinateFilterSet,
     CoordinateFilterSet,
@@ -68,6 +59,7 @@ from nautobot_topology.forms import (
     PowerPanelCoordinatesForm,
     PowerPanelCoordinatesImportForm,
 )
+from nautobot_topology.graph import build_graph, render_graph
 from nautobot_topology.models import (
     INDIVIDUAL_OPTIONS_BOOL_DISPLAY_FIELDS,
     CircuitCoordinate,
@@ -88,10 +80,8 @@ from nautobot_topology.tables import (
 from nautobot_topology.utils import (
     CONF_IMAGE_DIR,
     IMAGE_FILETYPES,
-    LinePattern,
     find_image_url,
     get_model_role,
-    get_model_slug,
     image_static_url,
     is_htmx,
     topology_request_flags,
@@ -125,542 +115,11 @@ def filtered_topology_devices_and_options(request, user):
     return queryset, individual_options
 
 
-def get_image_for_entity(entity: Union[Device, Circuit, PowerPanel, PowerFeed]):
-    """Resolve topology icon URL for a device, circuit, power panel, or power feed."""
-    is_device = isinstance(entity, Device)
-    query = (
-        {"object_id": entity.role_id}
-        if is_device
-        else {"content_type_id": ContentType.objects.get_for_model(entity).pk}
-    )
-
-    try:
-        return RoleImage.objects.get(**query).get_image_url()
-    except RoleImage.DoesNotExist:
-        return find_image_url(entity.role.name if is_device else get_model_slug(entity.__class__))
-
-
-def create_node(  # pylint: disable=too-many-branches,too-many-statements
-    device: Union[Device, Circuit, PowerPanel, PowerFeed],
-    _save_coords: bool,
-    group_id="default",
-):
-    """Build a vis-network node dict for the given object (coordinates from DB or custom fields)."""
-    node = {}
-    node_content = []
-    if isinstance(device, Circuit):
-        dev_name = device.cid
-        node["id"] = f"c{device.pk}"
-        model_name = "CircuitCoordinate"
-
-        if device.provider is not None:
-            node_content.append(("Provider", device.provider.name))
-        if device.circuit_type is not None:
-            node_content.append(("Type", device.circuit_type.name))
-    elif isinstance(device, PowerPanel):
-        dev_name = device.name
-        node["id"] = f"p{device.pk}"
-        model_name = "PowerPanelCoordinate"
-
-        if device.location is not None:
-            node_content.append(("Location", device.location.name))
-    elif isinstance(device, PowerFeed):
-        dev_name = device.name
-        node["id"] = f"f{device.pk}"
-        model_name = "PowerFeedCoordinate"
-
-        if device.power_panel is not None:
-            node_content.append(("Power Panel", device.power_panel.name))
-        if device.type is not None:
-            node_content.append(("Type", device.type))
-        if device.supply is not None:
-            node_content.append(("Supply", device.supply))
-        if device.phase is not None:
-            node_content.append(("Phase", device.phase))
-        if device.amperage is not None:
-            node_content.append(("Amperage", device.amperage))
-        if device.voltage is not None:
-            node_content.append(("Voltage", device.voltage))
-    else:
-        model_name = "Coordinate"
-        dev_name = device.name
-        if dev_name is None:
-            dev_name = device.device_type.get_full_name
-
-        if device.device_type is not None:
-            node_content.append(("Type", device.device_type.model))
-        if device.role.name is not None:
-            node_content.append(("Role", device.role.name))
-        if device.serial != "":
-            node_content.append(("Serial", device.serial))
-        if device.primary_ip is not None:
-            node_content.append(("IP Address", device.primary_ip.address))
-        if device.location is not None:
-            node_content.append(("Location", device.location.name))
-        if device.rack is not None:
-            node_content.append(("Rack", device.rack.name))
-        if device.position is not None:
-            if device.face is not None:
-                node_content.append(("Position", f"{device.position} ({device.face})"))
-            else:
-                node_content.append(("Position", device.position))
-
-        node["id"] = str(device.pk)
-
-        if device.role.color != "":
-            node["color.border"] = "#" + device.role.color
-
-    model_class = getattr(nautobot_topology.models, model_name)
-
-    if group_id is None or group_id == "default":
-        group_id = model_class.get_or_create_default_group(group_id)
-        if not group_id:
-            print("Exception occured while handling default group.")
-            return node
-
-    group = get_object_or_404(CoordinateGroup, pk=group_id)
-
-    node["physics"] = True
-    # Coords must be set even if no coords have been stored. Otherwise nodes with coords
-    # will not be placed correctly by vis-network.
-    node["x"] = 0
-    node["y"] = 0
-    if model_class.objects.filter(group=group, device=device.pk).values("x") and model_class.objects.filter(
-        group=group, device=device.pk
-    ).values("y"):
-        # Coordinates data for the device exists in Coordinates Group. Let's assign them
-        node["x"] = model_class.objects.get(group=group, device=device.pk).x
-        node["y"] = model_class.objects.get(group=group, device=device.pk).y
-        node["physics"] = False
-    elif "coordinates" in device.custom_field_data:
-        # We prefer the new Coordinate model but leave the deprecated method
-        # for now as fallback for compatibility reasons
-        if device.custom_field_data["coordinates"] is not None:
-            if ";" in device.custom_field_data["coordinates"]:
-                cords = device.custom_field_data["coordinates"].split(";")
-                node["x"] = int(cords[0])
-                node["y"] = int(cords[1])
-                node["physics"] = False
-
-    # The page inserts titles as HTML, so every value must be escaped.
-    rows = format_html_join("", "<tr><th>{}: </th><td>{}</td></tr>", node_content)
-    node["title"] = format_html("<table><tbody> {}</tbody></table>", rows)
-    node["name"] = dev_name
-    node["label"] = dev_name
-    node["shape"] = "image"
-    node["href"] = device.get_absolute_url()
-    node["image"] = get_image_for_entity(device)
-
-    return node
-
-
-def create_edge(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    edge_id: int,
-    termination_a: Dict,
-    termination_b: Dict,
-    circuit: Optional[Dict] = None,
-    cable: Optional[Cable] = None,
-    power: Optional[bool] = None,
-    interface: Optional[Interface] = None,
-):
-    """Build a vis-network edge dict (cable, circuit, power, or logical interface link)."""
-    cable_a_name = (
-        "device A name unknown" if termination_a["termination_name"] is None else termination_a["termination_name"]
-    )
-    cable_a_dev_name = (
-        "device A name unknown"
-        if termination_a["termination_device_name"] is None
-        else termination_a["termination_device_name"]
-    )
-    cable_b_name = (
-        "device A name unknown" if termination_b["termination_name"] is None else termination_b["termination_name"]
-    )
-    cable_b_dev_name = (
-        "cable B name unknown"
-        if termination_b["termination_device_name"] is None
-        else termination_b["termination_device_name"]
-    )
-
-    edge = {}
-    edge["id"] = edge_id
-    edge["from"] = termination_a["device_id"]
-    edge["to"] = termination_b["device_id"]
-    edge["color"] = "#2b7ce9"
-    title = "Cable"
-
-    if circuit is not None:
-        edge["dashes"] = True
-        title = format_html("Circuit provider: {}<br>Termination", circuit["provider_name"])
-
-    elif power is not None:
-        edge["dashes"] = LinePattern.power
-        title = "Power Connection"
-
-    elif interface is not None:
-        title = "Interface Connection"
-        edge["width"] = 3
-        edge["dashes"] = LinePattern.logical
-        edge["color"] = "#f1c232"
-        edge["href"] = interface.get_absolute_url() + "trace"
-
-    # The page inserts titles as HTML, so every value must be escaped.
-    edge["title"] = format_html(
-        "{} between<br>{} [{}]<br>{} [{}]", title, cable_a_dev_name, cable_a_name, cable_b_dev_name, cable_b_name
-    )
-
-    if cable is not None:
-        edge["href"] = cable.get_absolute_url()
-        if hasattr(cable, "color") and cable.color != "":
-            edge["color"] = "#" + cable.color
-
-    return edge
-
-
-def create_circuit_termination(termination):
-    """Map a cable termination to vis-network termination metadata."""
-    if isinstance(termination, CircuitTermination):
-        return {
-            "termination_name": termination.circuit.provider.name,
-            "termination_device_name": termination.circuit.cid,
-            "device_id": f"c{termination.circuit.pk}",
-        }
-    if isinstance(termination, (Interface, FrontPort, RearPort)):
-        return {
-            "termination_name": termination.name,
-            "termination_device_name": termination.device.name,
-            "device_id": str(termination.device.pk),
-        }
-    return None
-
-
-def get_topology_data(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches,too-many-statements,too-many-nested-blocks
-    queryset: QuerySet,
-    individual_options: IndividualOptions,
-    show_unconnected: bool,
-    save_coords: bool,
-    show_cables: bool,
-    show_circuit: bool,
-    show_logical_connections: bool,
-    show_single_cable_logical_conns: bool,
-    show_neighbors: bool,
-    show_power: bool,
-    group_id,
-    user,
-):
-    """Assemble nodes and edges for the topology canvas from devices and display flags.
-
-    Only objects that ``user`` may view are included. ``queryset`` must already be restricted.
-    """
-    supported_termination_types = []
-    for t in IndividualOptions.CHOICES:
-        supported_termination_types.append(t[1])
-
-    if not queryset:
-        return None
-
-    nodes_devices = {}
-    edges = []
-    nodes = []
-    edge_ids = 0
-    nodes_circuits: Dict[int, Circuit] = {}
-    nodes_powerpanel: Dict[int, PowerPanel] = {}
-    nodes_powerfeed: Dict[int, PowerFeed] = {}
-    nodes_provider_networks = {}
-    cable_ids = DefaultDict(dict)
-    interface_ids = DefaultDict(dict)
-
-    ignore_cable_type = individual_options.ignore_cable_type
-
-    device_ids = [d.pk for d in queryset]
-    location_ids = [d.location_id for d in queryset]
-    viewable_device_ids = set(Device.objects.restrict(user, "view").values_list("pk", flat=True))
-    viewable_interfaces = Interface.objects.restrict(user, "view")
-    viewable_cables = Cable.objects.restrict(user, "view")
-
-    if show_neighbors:
-        interfaces = Interface.objects.filter(Q(device_id__in=device_ids))
-        frontports = FrontPort.objects.filter(Q(device_id__in=device_ids))
-        rearports = RearPort.objects.filter(Q(device_id__in=device_ids))
-
-        ports = chain(interfaces, frontports, rearports)
-        for port in ports:
-            cable_peer = port.get_cable_peer()
-            if cable_peer is not None and hasattr(cable_peer, "device") and cable_peer.device.id not in device_ids:
-                device_ids.append(cable_peer.device.id)
-
-        if show_logical_connections:
-            path_complete_interfaces = Interface.objects.filter(Q(_path__is_active=True) & Q(device_id__in=device_ids))
-            for path_complete_interface in path_complete_interfaces:
-                connected = path_complete_interface.connected_endpoint
-                if connected is not None and not isinstance(connected, ProviderNetwork):
-                    device_ids.append(connected.device.id)
-
-        device_ids = [pk for pk in device_ids if pk in viewable_device_ids]
-
-    if show_circuit:
-        viewable_circuit_ids = set(Circuit.objects.restrict(user, "view").values_list("pk", flat=True))
-        circuit_terminations = CircuitTermination.objects.filter(
-            Q(location_id__in=location_ids) | Q(provider_network__isnull=False),
-            circuit_id__in=viewable_circuit_ids,
-        ).prefetch_related("provider_network", "circuit")
-        circuit_cable_ids = set(
-            viewable_cables.filter(
-                pk__in=[termination.cable.pk for termination in circuit_terminations if termination.cable is not None]
-            ).values_list("pk", flat=True)
-        )
-        for circuit_termination in circuit_terminations:
-            circuit_termination: CircuitTermination
-            if show_unconnected and circuit_termination.circuit_id not in nodes_circuits:
-                nodes_circuits[circuit_termination.circuit.pk] = circuit_termination.circuit
-
-            termination_a = {}
-            termination_b = {}
-            circuit_model = {}
-            if circuit_termination.cable is not None:
-                # Both ends must be viewable, because the edge names them.
-                if circuit_termination.cable.pk in circuit_cable_ids and all(
-                    termination.circuit_id in viewable_circuit_ids
-                    if isinstance(termination, CircuitTermination)
-                    else getattr(termination, "device_id", None) in viewable_device_ids
-                    for termination in (
-                        circuit_termination.cable.termination_a,
-                        circuit_termination.cable.termination_b,
-                    )
-                ):
-                    termination_a = create_circuit_termination(circuit_termination.cable.termination_a)
-                    termination_b = create_circuit_termination(circuit_termination.cable.termination_b)
-            elif circuit_termination.provider_network is not None:
-                if circuit_termination.provider_network_id not in nodes_provider_networks:
-                    nodes_provider_networks[circuit_termination.provider_network.pk] = (
-                        circuit_termination.provider_network
-                    )
-
-            if bool(termination_a) and bool(termination_b):
-                circuit_model = {"provider_name": circuit_termination.circuit.provider.name}
-                edge_ids += 1
-                edges.append(
-                    create_edge(
-                        edge_id=edge_ids,
-                        cable=circuit_termination.cable,
-                        circuit=circuit_model,
-                        termination_a=termination_a,
-                        termination_b=termination_b,
-                    )
-                )
-
-                circuit_has_connections = False
-                for termination in [
-                    circuit_termination.cable.termination_a,
-                    circuit_termination.cable.termination_b,
-                ]:
-                    if not isinstance(termination, CircuitTermination):
-                        if termination.device_id not in nodes_devices and termination.device_id in device_ids:
-                            nodes_devices[termination.device_id] = termination.device
-                            circuit_has_connections = True
-                        else:
-                            if termination.device_id in device_ids:
-                                circuit_has_connections = True
-
-                if circuit_has_connections and not show_unconnected:
-                    if circuit_termination.circuit_id not in nodes_circuits:
-                        nodes_circuits[circuit_termination.circuit.pk] = circuit_termination.circuit
-
-        for d in nodes_circuits.values():
-            nodes.append(create_node(d, save_coords, group_id))
-
-    if show_power:
-        power_panels_ids = (
-            PowerPanel.objects.restrict(user, "view").filter(location_id__in=location_ids).values_list("pk", flat=True)
-        )
-        power_feeds: QuerySet[PowerFeed] = PowerFeed.objects.restrict(user, "view").filter(
-            power_panel_id__in=power_panels_ids
-        )
-
-        for power_feed in power_feeds:
-            if show_unconnected or (not show_unconnected and power_feed.cable_id is not None):
-                if power_feed.power_panel_id not in nodes_powerpanel:
-                    nodes_powerpanel[power_feed.power_panel.pk] = power_feed.power_panel
-
-                power_link_name = ""
-                if power_feed.pk not in nodes_powerfeed:
-                    if not show_unconnected:
-                        cable_peer = power_feed.get_cable_peer()
-                        if cable_peer is not None and cable_peer.device_id in device_ids:
-                            nodes_powerfeed[power_feed.pk] = power_feed
-                            power_link_name = cable_peer.name
-                    else:
-                        nodes_powerfeed[power_feed.pk] = power_feed
-
-                edge_ids += 1
-                termination_a = {
-                    "termination_name": power_feed.power_panel.name,
-                    "termination_device_name": "",
-                    "device_id": f"p{power_feed.power_panel_id}",
-                }
-                termination_b = {
-                    "termination_name": power_feed.name,
-                    "termination_device_name": power_link_name,
-                    "device_id": f"f{power_feed.pk}",
-                }
-                edges.append(
-                    create_edge(
-                        edge_id=edge_ids,
-                        termination_a=termination_a,
-                        termination_b=termination_b,
-                        power=True,
-                    )
-                )
-
-                if power_feed.cable_id is not None:
-                    cable_ids[power_feed.cable_id][power_feed.cable_end] = termination_b
-
-        for d in nodes_powerfeed.values():
-            nodes.append(create_node(d, save_coords, group_id))
-
-        for d in nodes_powerpanel.values():
-            nodes.append(create_node(d, save_coords, group_id))
-
-    if show_logical_connections:
-        interfaces = viewable_interfaces.filter(Q(_path__is_active=True) & Q(device_id__in=device_ids))
-        viewable_interface_ids = {interface.pk for interface in interfaces}
-
-        for interface in interfaces:
-            # Nautobot path API; _path is the supported way to resolve logical L2 paths
-            path = interface._path  # pylint: disable=protected-access
-            destination = path.destination if path else None
-            if destination is not None:
-                if isinstance(destination, device_components.Interface):
-                    if destination.device.id not in device_ids:
-                        # print('Destination interface not in device queryset, ignoring')
-                        continue
-
-                    if destination.id not in viewable_interface_ids:
-                        continue
-
-                    if destination.id in interface_ids:
-                        # we've already captured the destination interface, ignore this connection
-                        # print('Destination interface already exists, ignoring')
-                        continue
-
-                    if (
-                        not show_single_cable_logical_conns
-                        and interface.cable_id == destination.cable_id
-                        and show_cables
-                    ):
-                        # interface connection is the same as the cable connection, ignore this connection
-                        continue
-
-                    interface_ids[interface.id] = interface
-                    edge_ids += 1
-                    termination_a = {
-                        "termination_name": interface.name,
-                        "termination_device_name": interface.device.name,
-                        "device_id": str(interface.device.id),
-                    }
-                    termination_b = {
-                        "termination_name": destination.name,
-                        "termination_device_name": destination.device.name,
-                        "device_id": str(destination.device.id),
-                    }
-                    edges.append(
-                        create_edge(
-                            edge_id=edge_ids,
-                            termination_a=termination_a,
-                            termination_b=termination_b,
-                            interface=interface,
-                        )
-                    )
-                    nodes_devices[interface.device.id] = interface.device
-                    nodes_devices[destination.device.id] = destination.device
-
-    if show_cables:
-        # In Nautobot 3, Cable has direct termination_a / termination_b GenericForeignKeys
-        # and _termination_a_device / _termination_b_device cached ForeignKeys.
-        cables = viewable_cables.filter(
-            Q(_termination_a_device_id__in=device_ids) | Q(_termination_b_device_id__in=device_ids)
-        )
-
-        for cable in cables:
-            term_a = cable.termination_a
-            term_b = cable.termination_b
-            if term_a is None or term_b is None:
-                continue
-
-            # Both ends must be viewable, because the edge names them
-            if any(getattr(term, "device_id", None) not in viewable_device_ids for term in (term_a, term_b)):
-                continue
-
-            # Check if either termination type should be ignored
-            term_a_type = type(term_a).__name__.lower()
-            term_b_type = type(term_b).__name__.lower()
-            if term_a_type in ignore_cable_type or term_b_type in ignore_cable_type:
-                continue
-
-            # Only process cables between supported termination types
-            if term_a_type not in supported_termination_types or term_b_type not in supported_termination_types:
-                continue
-
-            # Skip if we've already processed this cable
-            if cable.pk in cable_ids:
-                continue
-            cable_ids[cable.pk] = True
-
-            # Build termination dicts
-            if hasattr(term_a, "device"):
-                if term_a.device_id not in nodes_devices:
-                    nodes_devices[term_a.device_id] = term_a.device
-                termination_a = {
-                    "termination_name": term_a.name,
-                    "termination_device_name": term_a.device.name,
-                    "device_id": str(term_a.device_id),
-                }
-            else:
-                continue
-
-            if hasattr(term_b, "device"):
-                if term_b.device_id not in nodes_devices:
-                    nodes_devices[term_b.device_id] = term_b.device
-                termination_b = {
-                    "termination_name": term_b.name,
-                    "termination_device_name": term_b.device.name,
-                    "device_id": str(term_b.device_id),
-                }
-            else:
-                continue
-
-            edge_ids += 1
-            edges.append(
-                create_edge(
-                    edge_id=edge_ids,
-                    cable=cable,
-                    termination_a=termination_a,
-                    termination_b=termination_b,
-                )
-            )
-
-    for qs_device in queryset:
-        if qs_device.pk not in nodes_devices and show_unconnected:
-            nodes_devices[qs_device.pk] = qs_device
-
-    results = {}
-
-    for d in nodes_devices.values():
-        nodes.append(create_node(d, save_coords, group_id))
-
-    results["nodes"] = nodes
-    results["edges"] = edges
-    results["group"] = group_id
-    return results
-
-
 def topology_data_from_request(request, queryset, individual_options):
     """Build topology nodes/edges from request query params and a filtered Device queryset."""
-    return get_topology_data(
-        queryset=queryset,
-        individual_options=individual_options,
-        user=request.user,
-        **topology_request_flags(request),
-    )
+    flags = topology_request_flags(request)
+    graph = build_graph(queryset, request.user, flags, ignored_types=individual_options.ignore_cable_type)
+    return render_graph(graph, flags["group_id"])
 
 
 class TopologyHomeView(PermissionRequiredMixin, View):

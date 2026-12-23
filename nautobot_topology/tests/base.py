@@ -5,10 +5,12 @@ import json
 from io import StringIO
 
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 from django.urls import reverse
 from nautobot.apps.testing import TestCase
-from nautobot.dcim.models import Device, Interface, Location
+from nautobot.dcim.models import Cable, Device, Interface, Location
+from nautobot.extras.models import Status
 
 
 def plugin_settings(**overrides):
@@ -16,6 +18,18 @@ def plugin_settings(**overrides):
     config = copy.deepcopy(settings.PLUGINS_CONFIG)
     config["nautobot_topology"].update(overrides)
     return config
+
+
+def connect(term_a, term_b, **kwargs):
+    """Cable two terminations together."""
+    return Cable.objects.create(
+        termination_a_type=ContentType.objects.get_for_model(term_a),
+        termination_a_id=term_a.pk,
+        termination_b_type=ContentType.objects.get_for_model(term_b),
+        termination_b_id=term_b.pk,
+        status=Status.objects.get(name="Connected"),
+        **kwargs,
+    )
 
 
 class TopologyTestCase(TestCase):
