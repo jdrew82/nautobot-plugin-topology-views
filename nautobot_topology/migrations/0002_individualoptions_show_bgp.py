@@ -9,6 +9,8 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        # The table has one small row per user, so adding a column with a default is safe.
+        # pylint: disable-next=unknown-option-value,new-db-field-with-default
         migrations.AddField(
             model_name="individualoptions",
             name="show_bgp",
