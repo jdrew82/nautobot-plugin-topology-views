@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% load buttons %}
+{% load render_table from django_tables2 %}
+{% load static %}
+{% load perms %}
+{% load helpers %}
+{% load topology_helpers %}
+
+{% block title %}Topology{% endblock title %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="{% static 'nautobot_topology/css/vendor.css' %}">
+<link rel="stylesheet" href="{% static 'nautobot_topology/css/app.css' %}">
+{% endblock extra_styles %}
+
+{% block drawer %}
+  {% if filter_form %}
+    {% filter_form_drawer filter_form dynamic_filter_form "Devices" filter_params filter_form_name="TopologyFilterForm" %}
+  {% endif %}
+{% endblock drawer %}
+
+{% block content %}
+  <div class="align-items-center d-flex flex-wrap gap-8 mb-16 d-print-none" id="topology-toolbar">
+    {% include "nautobot_topology/includes/topology_controls.html" %}
+    <div class="flex-grow-1"></div>
+    {% block extra_controls %}{% endblock extra_controls %}
+    {% if filter_form %}
+    <div class="align-items-center d-flex gap-4">
+      <button
+        type="button"
+        class="btn position-relative text-secondary"
+        data-nb-toggle="drawer"
+        data-nb-target="#TopologyFilterForm_drawer"
+        title="Add Filters"
+        id="id__topology_filterbtn"
+        aria-controls="TopologyFilterForm_drawer"
+        aria-expanded="false"
+      >
+        <span class="mdi mdi-filter" aria-hidden="true"></span>
+        <span class="visually-hidden">Add Filters</span>
+        {% if filter_params %}
+        <span aria-hidden="true" class="nb-btn-indicator"></span>
+        {% endif %}
+      </button>
+    </div>
+    {% endif %}
+    {% if save_as_view_url and perms.nautobot_topology.add_topologyview %}
+    <a class="btn btn-sm btn-primary" href="{{ save_as_view_url }}">
+      <i class="mdi mdi-content-save"></i>
+      Save as View
+    </a>
+    {% endif %}
+    <a id="btnDownloadXml" class="btn btn-sm btn-info" href="#">
+      <i class="mdi mdi-download"></i>
+      Download XML
+    </a>
+    <a id="btnDownloadImage" class="btn btn-sm btn-info" href="#">
+      <i class="mdi mdi-download"></i>
+      Download PNG
+    </a>
+  </div>
+
+  {% if filter_form %}
+  <div id="filterwrapper">
+    {% applied_filters model filter_form request.GET %}
+  </div>
+  {% endif %}
+
+  <div id="tabcontentwrapper" class="topology-main">
+    <div class="panel-body">
+      <div id="visgraph"></div>
+    </div>
+  </div>
+
+  {% include "nautobot_topology/includes/add_device_modal.html" with form=add_device_form %}
+{% endblock content %}
+
+{% block javascript %}
+{{ topology_data|json_script:"topology-data" }}
+<script>
+  const brokenImage = '{{ broken_image }}';
+  const topologyData = JSON.parse(document.getElementById("topology-data").textContent);
+  const basePath = '{{ basepath }}';
+
+  window.addEventListener("resize", resizeCanvas);
+  resizeCanvas();
+
+  function resizeCanvas() {
+    const heightToSubtract =
+      getElementHeight("#header") +
+      getElementHeight("#topology-toolbar") +
+      getElementHeight("#filterwrapper") +
+      getElementHeight("#footer") +
+      getElementPadding("#tabcontentwrapper");
+
+    const vis = document.getElementById("visgraph");
+    if (vis) {
+      vis.style.height = "calc(100vh - " + heightToSubtract + "px)";
+    }
+  }
+
+  function getElementPadding(selector) {
+    const el = document.querySelector(selector);
+    if (!el) {
+      return 0;
+    }
+    const els = getComputedStyle(el);
+    return parseInt(els.paddingTop, 10) + parseInt(els.paddingBottom, 10);
+  }
+
+  function getElementHeight(selector) {
+    const el = document.querySelector(selector);
+    if (!el) {
+      return 0;
+    }
+    const els = getComputedStyle(el);
+    return el.offsetHeight + parseInt(els.marginTop, 10) + parseInt(els.marginBottom, 10);
+  }
+</script>
+<script src="{% static 'nautobot_topology/js/app.js' %}" defer></script>
+{% endblock javascript %}

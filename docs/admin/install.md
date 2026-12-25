@@ -9,6 +9,7 @@ Here you will find detailed instructions on how to **install** and **configure**
 
 - The app is compatible with Nautobot 3.0.0 and higher.
 - Databases supported: PostgreSQL, MySQL
+- Optional: [BGP Models](https://docs.nautobot.com/projects/bgp-models/en/latest/) 3.0.0 and higher, for the layer with BGP sessions
 
 !!! note
     Please check the [dedicated page](compatibility_matrix.md) for a full compatibility matrix and the deprecation policy.
@@ -21,31 +22,31 @@ Here you will find detailed instructions on how to **install** and **configure**
 ## Install Guide
 
 !!! note
-    Apps can be installed from the [Python Package Index](https://pypi.org/) or locally. See the [Nautobot documentation](https://docs.nautobot.com/projects/core/en/stable/user-guide/administration/installation/app-install/) for more details. The pip package name for this app is [`nautobot-topology-views`](https://pypi.org/project/nautobot-topology-views/).
+    Apps can be installed from the [Python Package Index](https://pypi.org/) or locally. See the [Nautobot documentation](https://docs.nautobot.com/projects/core/en/stable/user-guide/administration/installation/app-install/) for more details. The pip package name for this app is [`nautobot-topology`](https://pypi.org/project/nautobot-topology/).
 
 The app is available as a Python package via PyPI and can be installed with `pip`:
 
 ```shell
-pip install nautobot-topology-views
+pip install nautobot-topology
 ```
 
-To ensure Nautobot Topology Views is automatically re-installed during future upgrades, create a file named `local_requirements.txt` (if not already existing) in the Nautobot root directory (alongside `requirements.txt`) and list the `nautobot-topology-views` package:
+To ensure Nautobot Topology is automatically re-installed during future upgrades, create a file named `local_requirements.txt` (if not already existing) in the Nautobot root directory (alongside `requirements.txt`) and list the `nautobot-topology` package:
 
 ```shell
-echo nautobot-topology-views >> local_requirements.txt
+echo nautobot-topology >> local_requirements.txt
 ```
 
 Once installed, the app needs to be enabled in your Nautobot configuration. The following block of code below shows the additional configuration required to be added to your `nautobot_config.py` file:
 
-- Append `"nautobot_topology_views"` to the `PLUGINS` list.
-- Append the `"nautobot_topology_views"` dictionary to the `PLUGINS_CONFIG` dictionary and override any defaults.
+- Append `"nautobot_topology"` to the `PLUGINS` list.
+- Append the `"nautobot_topology"` dictionary to the `PLUGINS_CONFIG` dictionary and override any defaults.
 
 ```python
 # In your nautobot_config.py
-PLUGINS = ["nautobot_topology_views"]
+PLUGINS = ["nautobot_topology"]
 
 # PLUGINS_CONFIG = {
-#   "nautobot_topology_views": {
+#   "nautobot_topology": {
 #     ADD YOUR SETTINGS HERE
 #   }
 # }

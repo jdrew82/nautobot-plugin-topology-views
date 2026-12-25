@@ -1,13 +1,13 @@
 [tool.poetry]
-name = "nautobot-topology-views"
+name = "nautobot-topology"
 version = "0.1.0"
 description = "Nautobot App that draws network topology diagrams"
 authors = ["Justin Drew <info@networktocode.com>"]
 license = "Apache-2.0"
 readme = "README.md"
-homepage = "https://github.com/nautobot/nautobot-app-topology-views"
-repository = "https://github.com/nautobot/nautobot-app-topology-views"
-documentation = "https://docs.nautobot.com/projects/nautobot-topology-views/en/latest/"
+homepage = "https://github.com/jdrew82/nautobot-app-topology"
+repository = "https://github.com/jdrew82/nautobot-app-topology"
+documentation = "https://docs.nautobot.com/projects/topology/en/latest/"
 keywords = ["nautobot", "nautobot-app", "nautobot-plugin"]
 classifiers = [
     "Intended Audience :: Developers",
@@ -20,11 +20,11 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 packages = [
-    { include = "nautobot_topology_views" },
+    { include = "nautobot_topology" },
 ]
 include = [
     # Poetry by default will exclude files that are in .gitignore
-    { path = "nautobot_topology_views/static/nautobot_topology_views/docs/**/*", format = ["sdist", "wheel"] }
+    { path = "nautobot_topology/static/nautobot_topology/docs/**/*", format = ["sdist", "wheel"] }
 ]
 
 [tool.poetry.dependencies]
@@ -49,6 +49,8 @@ Markdown = "*"
 towncrier = ">=23.6.0,<=24.8.0"
 to-json-schema = "*"
 jsonschema = "*"
+# Optional at run time, for the BGP layer
+nautobot-bgp-models = ">=3.0.0,<4.0.0"
 djlint = ">=1.36.4,<2.0.0"
 djhtml = ">=3.0.8,<4.0.0"
 tomli = { version = "*", markers = "python_version < '3.11'" }  # tomli is included in the stdlib as of Python 3.11
@@ -131,10 +133,10 @@ ignore = [
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-"nautobot_topology_views/migrations/*" = [
+"nautobot_topology/migrations/*" = [
     "D",
 ]
-"nautobot_topology_views/tests/*" = [
+"nautobot_topology/tests/*" = [
     "D",
     "S"
 ]
@@ -147,7 +149,7 @@ omit = [
     "*/tests/*",
 ]
 include = [
-    "nautobot_topology_views/*",
+    "nautobot_topology/*",
 ]
 
 [tool.pymarkdown]
@@ -161,12 +163,12 @@ requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.towncrier]
-package = "nautobot_topology_views"
+package = "nautobot_topology"
 directory = "changes"
 filename = "docs/admin/release_notes/version_X.Y.md"
 template = "development/towncrier_template.j2"
 start_string = "<!-- towncrier release notes start -->"
-issue_format = "[#{issue}](https://github.com/nautobot/nautobot-app-topology-views/issues/{issue})"
+issue_format = "[#{issue}](https://github.com/jdrew82/nautobot-app-topology/issues/{issue})"
 
 [[tool.towncrier.type]]
 directory = "breaking"
@@ -221,4 +223,4 @@ showcontent = true
 [tool.djlint]
 ignore = "H005,H006,H008,H011,H012,H013,H014,H015,H016,H019,H020,H021,H022,H023,H025,H026,H030,H031,H037"
 profile="django"
-extend_exclude = "docs/,nautobot_topology_views/static/"
+extend_exclude = "docs/,nautobot_topology/static/"

@@ -1,0 +1,1 @@
+Fixed the draw.io export endpoint rejecting API tokens, and returning a server error to users without permission.

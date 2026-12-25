@@ -1,4 +1,4 @@
-# Topology Views API Package
-::: nautobot_topology_views.api
+# Topology API Package
+::: nautobot_topology.api
     options:
         show_submodules: True

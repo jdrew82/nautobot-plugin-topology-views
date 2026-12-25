@@ -14,13 +14,13 @@ This is a quick reference guide if you're already familiar with the development 
 The [Invoke](http://www.pyinvoke.org/) library is used to provide some helper commands based on the environment. There are a few configuration parameters which can be passed to Invoke to override the default configuration:
 
 - `nautobot_ver`: the version of Nautobot to use as a base for any built docker containers (default: 3.0.0)
-- `project_name`: the default docker compose project name (default: `nautobot-topology-views`)
+- `project_name`: the default docker compose project name (default: `nautobot-app-topology`)
 - `python_ver`: the version of Python to use as a base for any built docker containers (default: 3.12)
 - `local`: a boolean flag indicating if invoke tasks should be run on the host or inside the docker containers (default: False, commands will be run in docker containers)
 - `compose_dir`: the full path to a directory containing the project compose files
 - `compose_files`: a list of compose files applied in order (see [Multiple Compose files](https://docs.docker.com/compose/extends/#multiple-compose-files) for more information)
 
-Using **Invoke** these configuration options can be overridden using [several methods](https://docs.pyinvoke.org/en/stable/concepts/configuration.html). Perhaps the simplest is setting an environment variable `INVOKE_NAUTOBOT_TOPOLOGY_VIEWS_VARIABLE_NAME` where `VARIABLE_NAME` is the variable you are trying to override. The only exception is `compose_files`, because it is a list it must be overridden in a YAML file. There is an example `invoke.yml` (`invoke.example.yml`) in this directory which can be used as a starting point.
+Using **Invoke** these configuration options can be overridden using [several methods](https://docs.pyinvoke.org/en/stable/concepts/configuration.html). Perhaps the simplest is setting an environment variable `INVOKE_NAUTOBOT_TOPOLOGY_VARIABLE_NAME` where `VARIABLE_NAME` is the variable you are trying to override. The only exception is `compose_files`, because it is a list it must be overridden in a YAML file. There is an example `invoke.yml` (`invoke.example.yml`) in this directory which can be used as a starting point.
 
 ### Docker Development Environment
 
@@ -56,7 +56,7 @@ To either stop or destroy the development environment use the following options.
 
 ```yaml
 ---
-nautobot_topology_views:
+nautobot_topology:
   local: true
 ```
 
@@ -181,7 +181,7 @@ The first thing you need to do is build the necessary Docker image for Nautobot 
 #14 exporting layers
 #14 exporting layers 1.2s done
 #14 writing image sha256:2d524bc1665327faa0d34001b0a9d2ccf450612bf8feeb969312e96a2d3e3503 done
-#14 naming to docker.io/nautobot-topology-views/nautobot:3.0.0-py3.12 done
+#14 naming to docker.io/nautobot-app-topology/nautobot:3.0.0-py3.12 done
 ```
 
 ### Invoke - Starting the Development Environment
@@ -192,18 +192,18 @@ Next, you need to start up your Docker containers.
 ➜ invoke start
 Starting Nautobot in detached mode...
 Running docker-compose command "up --detach"
-Creating network "nautobot_topology_views_default" with the default driver
-Creating volume "nautobot_topology_views_postgres_data" with default driver
-Creating nautobot_topology_views_redis_1 ...
-Creating nautobot_topology_views_docs_1  ...
-Creating nautobot_topology_views_postgres_1 ...
-Creating nautobot_topology_views_postgres_1 ... done
-Creating nautobot_topology_views_redis_1    ... done
-Creating nautobot_topology_views_nautobot_1 ...
-Creating nautobot_topology_views_docs_1     ... done
-Creating nautobot_topology_views_nautobot_1 ... done
-Creating nautobot_topology_views_worker_1   ...
-Creating nautobot_topology_views_worker_1   ... done
+Creating network "nautobot_topology_default" with the default driver
+Creating volume "nautobot_topology_postgres_data" with default driver
+Creating nautobot_topology_redis_1 ...
+Creating nautobot_topology_docs_1  ...
+Creating nautobot_topology_postgres_1 ...
+Creating nautobot_topology_postgres_1 ... done
+Creating nautobot_topology_redis_1    ... done
+Creating nautobot_topology_nautobot_1 ...
+Creating nautobot_topology_docs_1     ... done
+Creating nautobot_topology_nautobot_1 ... done
+Creating nautobot_topology_worker_1   ...
+Creating nautobot_topology_worker_1   ... done
 Docker Compose is now in the Docker CLI, try `docker compose up`
 ```
 
@@ -212,11 +212,11 @@ This will start all of the Docker containers used for hosting Nautobot. You shou
 ```bash
 ➜ docker ps
 ****CONTAINER ID   IMAGE                            COMMAND                  CREATED          STATUS          PORTS                                       NAMES
-ee90fbfabd77   nautobot-topology-views/nautobot:3.0.0-py3.12  "nautobot-server rqw…"   16 seconds ago   Up 13 seconds                                               nautobot_topology_views_worker_1
-b8adb781d013   nautobot-topology-views/nautobot:3.0.0-py3.12  "/docker-entrypoint.…"   20 seconds ago   Up 15 seconds   0.0.0.0:8080->8080/tcp, :::8080->8080/tcp   nautobot_topology_views_nautobot_1
-d64ebd60675d   nautobot-topology-views/nautobot:3.0.0-py3.12  "mkdocs serve -v -a …"   25 seconds ago   Up 18 seconds   0.0.0.0:8001->8080/tcp, :::8001->8080/tcp   nautobot_topology_views_docs_1
-e72d63129b36   postgres:13-alpine               "docker-entrypoint.s…"   25 seconds ago   Up 19 seconds   0.0.0.0:5432->5432/tcp, :::5432->5432/tcp   nautobot_topology_views_postgres_1
-96c6ff66997c   redis:6-alpine                   "docker-entrypoint.s…"   25 seconds ago   Up 21 seconds   0.0.0.0:6379->6379/tcp, :::6379->6379/tcp   nautobot_topology_views_redis_1
+ee90fbfabd77   nautobot-app-topology/nautobot:3.0.0-py3.12  "nautobot-server rqw…"   16 seconds ago   Up 13 seconds                                               nautobot_topology_worker_1
+b8adb781d013   nautobot-app-topology/nautobot:3.0.0-py3.12  "/docker-entrypoint.…"   20 seconds ago   Up 15 seconds   0.0.0.0:8080->8080/tcp, :::8080->8080/tcp   nautobot_topology_nautobot_1
+d64ebd60675d   nautobot-app-topology/nautobot:3.0.0-py3.12  "mkdocs serve -v -a …"   25 seconds ago   Up 18 seconds   0.0.0.0:8001->8080/tcp, :::8001->8080/tcp   nautobot_topology_docs_1
+e72d63129b36   postgres:13-alpine               "docker-entrypoint.s…"   25 seconds ago   Up 19 seconds   0.0.0.0:5432->5432/tcp, :::5432->5432/tcp   nautobot_topology_postgres_1
+96c6ff66997c   redis:6-alpine                   "docker-entrypoint.s…"   25 seconds ago   Up 21 seconds   0.0.0.0:6379->6379/tcp, :::6379->6379/tcp   nautobot_topology_redis_1
 ```
 
 Once the containers are fully up, you should be able to open up a web browser, and view:
@@ -260,27 +260,27 @@ The last command to know for now is `invoke stop`.
 ➜ invoke stop
 Stopping Nautobot...
 Running docker-compose command "down"
-Stopping nautobot_topology_views_worker_1   ...
-Stopping nautobot_topology_views_nautobot_1 ...
-Stopping nautobot_topology_views_docs_1     ...
-Stopping nautobot_topology_views_redis_1    ...
-Stopping nautobot_topology_views_postgres_1 ...
-Stopping nautobot_topology_views_worker_1   ... done
-Stopping nautobot_topology_views_nautobot_1 ... done
-Stopping nautobot_topology_views_postgres_1 ... done
-Stopping nautobot_topology_views_redis_1    ... done
-Stopping nautobot_topology_views_docs_1     ... done
-Removing nautobot_topology_views_worker_1   ...
-Removing nautobot_topology_views_nautobot_1 ...
-Removing nautobot_topology_views_docs_1     ...
-Removing nautobot_topology_views_redis_1    ...
-Removing nautobot_topology_views_postgres_1 ...
-Removing nautobot_topology_views_postgres_1 ... done
-Removing nautobot_topology_views_docs_1     ... done
-Removing nautobot_topology_views_worker_1   ... done
-Removing nautobot_topology_views_redis_1    ... done
-Removing nautobot_topology_views_nautobot_1 ... done
-Removing network nautobot_topology_views_default
+Stopping nautobot_topology_worker_1   ...
+Stopping nautobot_topology_nautobot_1 ...
+Stopping nautobot_topology_docs_1     ...
+Stopping nautobot_topology_redis_1    ...
+Stopping nautobot_topology_postgres_1 ...
+Stopping nautobot_topology_worker_1   ... done
+Stopping nautobot_topology_nautobot_1 ... done
+Stopping nautobot_topology_postgres_1 ... done
+Stopping nautobot_topology_redis_1    ... done
+Stopping nautobot_topology_docs_1     ... done
+Removing nautobot_topology_worker_1   ...
+Removing nautobot_topology_nautobot_1 ...
+Removing nautobot_topology_docs_1     ...
+Removing nautobot_topology_redis_1    ...
+Removing nautobot_topology_postgres_1 ...
+Removing nautobot_topology_postgres_1 ... done
+Removing nautobot_topology_docs_1     ... done
+Removing nautobot_topology_worker_1   ... done
+Removing nautobot_topology_redis_1    ... done
+Removing nautobot_topology_nautobot_1 ... done
+Removing network nautobot_topology_default
 ```
 
 This will safely shut down all of your running Docker containers for this project. When you are ready to spin containers back up, it is as simple as running `invoke start` again [as seen previously](#invoke-starting-the-development-environment).
@@ -318,7 +318,7 @@ When trying to debug an issue, one helpful thing you can look at are the logs wi
 !!! info
     Want to limit the log output even further? Use the `--tail <#>` command line argument in conjunction with `-f`.
 
-So for example, our app is named `nautobot-topology-views`, the command would most likely be `docker logs nautobot_topology_views_nautobot_1 -f`. You can find the name of all running containers via `docker ps`.
+So for example, our app is named `nautobot-app-topology`, the command would most likely be `docker logs nautobot_topology_nautobot_1 -f`. You can find the name of all running containers via `docker ps`.
 
 If you want to view the logs specific to the worker container, simply use the name of that container instead.
 
@@ -386,10 +386,10 @@ Once the containers are up and running, you should now see the new app installed
 To update the Python version, you can update it within `tasks.py`.
 
 ```python
-namespace = Collection("nautobot_topology_views")
+namespace = Collection("nautobot_topology")
 namespace.configure(
     {
-        "nautobot_topology_views": {
+        "nautobot_topology": {
             ...
             "python_ver": "3.12",
 	    ...
@@ -398,17 +398,17 @@ namespace.configure(
 )
 ```
 
-Or set the `INVOKE_NAUTOBOT_TOPOLOGY_VIEWS_PYTHON_VER` variable.
+Or set the `INVOKE_NAUTOBOT_TOPOLOGY_PYTHON_VER` variable.
 
 ### Updating Nautobot Version
 
 To update the Nautobot version, you can update it within `tasks.py`.
 
 ```python
-namespace = Collection("nautobot_topology_views")
+namespace = Collection("nautobot_topology")
 namespace.configure(
     {
-        "nautobot_topology_views": {
+        "nautobot_topology": {
             ...
             "nautobot_ver": "3.0.0",
 	    ...
@@ -417,7 +417,7 @@ namespace.configure(
 )
 ```
 
-Or set the `INVOKE_TOPOLOGY_VIEWS_NAUTOBOT_VER` variable.
+Or set the `INVOKE_NAUTOBOT_TOPOLOGY_NAUTOBOT_VER` variable.
 
 ## Other Miscellaneous Commands To Know
 
@@ -469,7 +469,7 @@ To run an individual test, you can run any or all of the following:
 
 ### App Configuration Schema
 
-In the package source, there is the `nautobot_topology_views/app-config-schema.json` file, conforming to the [JSON Schema](https://json-schema.org/) format. This file is used to validate the configuration of the app in CI pipelines.
+In the package source, there is the `nautobot_topology/app-config-schema.json` file, conforming to the [JSON Schema](https://json-schema.org/) format. This file is used to validate the configuration of the app in CI pipelines.
 
 If you make changes to `PLUGINS_CONFIG` or the configuration schema, you can run the following command to validate the schema:
 
@@ -484,3 +484,25 @@ invoke generate-app-config-schema
 ```
 
 This command can only guess the schema, so it's up to the developer to manually update the schema as needed.
+
+## Frontend
+
+The JavaScript and CSS that the browser loads, in `nautobot_topology/static/nautobot_topology/js` and `css`, are built from the source in `nautobot_topology/static_dev`. Do not edit the built files. After a change to the source, build them with [Node.js](https://nodejs.org) and commit both:
+
+```shell
+cd nautobot_topology/static_dev
+npm ci
+npm run bundle
+```
+
+CI fails if the built files do not match their source.
+
+| File | Purpose |
+|---|---|
+| `js/home.js` | Connects the topology page to the modules below |
+| `js/graph.js` | Draws the topology with vis-network |
+| `js/add-device.js` | The dialog that adds devices and cables |
+| `js/address.js` | Reads and changes the parameters in the address of the page |
+| `js/downloads.js` | Exports to draw.io and PNG |
+| `js/api.js` | Requests to the REST API |
+| `js/images.js` | The page for choosing icons |

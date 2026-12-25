@@ -1,0 +1,3 @@
+Fixed node positions and role icons not being saved.
+Fixed the Images page crashing after an icon was chosen for circuits, power panels or power feeds, and its menu item being hidden from users with permission.
+Fixed the `location` filter ignoring location names.

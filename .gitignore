@@ -308,5 +308,5 @@ invoke.yml
 public
 /compose.yaml
 /dump.sql
-/nautobot_topology_views/static/nautobot_topology_views/docs
+/nautobot_topology/static/nautobot_topology/docs
 .claude/

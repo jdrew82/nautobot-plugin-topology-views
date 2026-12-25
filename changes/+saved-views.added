@@ -1,0 +1,1 @@
+Added saved views, which store the filters, layers and node positions of a topology. They replace the coordinate groups and the four coordinate models.

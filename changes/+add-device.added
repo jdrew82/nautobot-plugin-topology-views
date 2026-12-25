@@ -1,0 +1,4 @@
+Added a dialog on the topology page to add existing or new devices, with an optional cable.
+Added the `topology_include` parameter, which shows devices in addition to those that match the filters.
+Added node search, hierarchical layout, zoom controls and reloading to the topology page.
+Added a `topology-data` REST API endpoint that returns the topology as JSON.

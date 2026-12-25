@@ -1,0 +1,41 @@
+<div class="input-group input-group-sm topology-node-search">
+  <input type="search" id="topology-node-search" class="form-control" placeholder="Find on diagram" aria-label="Find on diagram" autocomplete="off">
+  <button type="button" class="btn btn-outline-secondary" id="topology-node-search-btn" title="Show the next match">
+    <span class="mdi mdi-magnify" aria-hidden="true"></span>
+    <span class="visually-hidden">Show the next match</span>
+  </button>
+</div>
+{% if add_device_form %}
+<button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#topologyAddDeviceModal">
+  <span class="mdi mdi-plus" aria-hidden="true"></span>
+  Add Device
+</button>
+{% endif %}
+<div class="btn-group btn-group-sm" role="group" aria-label="Layout">
+  <button type="button" class="btn btn-outline-secondary" id="btnTopologyOrganic" title="Organic layout" aria-pressed="true">
+    <span class="mdi mdi-graph-outline" aria-hidden="true"></span>
+    <span class="visually-hidden">Organic layout</span>
+  </button>
+  <button type="button" class="btn btn-outline-secondary" id="btnTopologyHierarchy" title="Hierarchical layout" aria-pressed="false">
+    <span class="mdi mdi-file-tree" aria-hidden="true"></span>
+    <span class="visually-hidden">Hierarchical layout</span>
+  </button>
+</div>
+<div class="btn-group btn-group-sm" role="group" aria-label="View">
+  <button type="button" class="btn btn-outline-secondary" id="btnTopologyZoomOut" title="Zoom out">
+    <span class="mdi mdi-minus" aria-hidden="true"></span>
+    <span class="visually-hidden">Zoom out</span>
+  </button>
+  <button type="button" class="btn btn-outline-secondary" id="btnTopologyZoomIn" title="Zoom in">
+    <span class="mdi mdi-plus" aria-hidden="true"></span>
+    <span class="visually-hidden">Zoom in</span>
+  </button>
+  <button type="button" class="btn btn-outline-secondary" id="btnTopologyFit" title="Show everything">
+    <span class="mdi mdi-fit-to-screen-outline" aria-hidden="true"></span>
+    <span class="visually-hidden">Show everything</span>
+  </button>
+  <button type="button" class="btn btn-outline-secondary" id="btnTopologyRefresh" title="Reload from Nautobot">
+    <span class="mdi mdi-refresh" aria-hidden="true"></span>
+    <span class="visually-hidden">Reload from Nautobot</span>
+  </button>
+</div>
